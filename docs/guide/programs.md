@@ -78,6 +78,7 @@ nothing gracefully when the answer is empty.
 | magic | `api.magic.teach(spell)`, `.cast(id, at)`, `.breath()`, `.tune({...})`, `.on('cast', fn)`: [Magic, weapons and pick-ups](magic.md) | |
 | weapons in the hand | `api.weapons.give(id, rounds)`, `.hold(id)`, `.fire(at)`, `.held()`, `.sidearm(id)` | Assets → Weapons |
 | pick-ups | `api.pickups.add(spec)`, `.move(id, to)`, `.place(id)`, `.on('taken', fn)` | Place → Pick-ups |
+| a road or a roof, once the map there is read | `await api.ask.place('road', { near, within })`, `api.ask.several('roof', 3)`: yes with `found`, or no or unknown with `text` | the map |
 | places by rule | `api.places.find('roof', { near, min, max })`, `.several()`, `.along()`, `.at(x, y)`, `.seed()` | the map |
 | ways of getting about | `api.modes.set(id, at)`, `.offer([...])`, `.keys(false)`, `.place(id, at)`, `.on('enter', fn)` | |
 | weapons on an actor | `api.arm(entity, weapon)`, `api.fire(entity, dir)`, `api.hurt(entity, amount)` | Assets → Weapons |

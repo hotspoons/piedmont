@@ -50,7 +50,7 @@ check:
     node scripts/check-lockfile.mjs
     npx tsc -b
     npx vitest run
-    cd bake && {{ py }} -m unittest discover -s tests
+    cd bake && {{ py }} -m pytest tests
 
 typecheck:
     npx tsc -b
@@ -60,7 +60,7 @@ test:
 
 # the bake's unit tests
 bake-test:
-    cd bake && {{ py }} -m unittest discover -s tests
+    cd bake && {{ py }} -m pytest tests
 
 # the repository checks on their own
 names:

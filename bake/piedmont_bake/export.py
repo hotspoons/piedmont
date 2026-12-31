@@ -2537,6 +2537,13 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
             print(f"  ktx2    skipped ({kk['status']}) — bake/scripts/fetch_ktx.sh", flush=True)
     except Exception as exc:
         print(f"  ktx2    failed: {exc}", flush=True)
+    # the last of all: it goes over the finished map (stunts.py)
+    try:
+        from . import stunts
+
+        stunts.bake(web)
+    except Exception as exc:
+        print(f"  stunts  SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
 
     return {"layers": list(layers), "bytes": sum(f.stat().st_size for f in web.iterdir()), "buildings": derived["summary"]}
 

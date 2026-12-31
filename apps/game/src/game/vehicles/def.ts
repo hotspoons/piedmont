@@ -113,7 +113,7 @@ export interface VehicleDef {
     /** One of the engine's own moving models, by name: motorcycle, atv, bicycle, tricycle, scooter, skateboard, skates, jetski, motorboat, rowboat, kayak, helicopter, plane, jet, ornithopter, drone, ufo, horse, deer, fox, bird, winged, person. */
     figure?: string
     /** One of the street's car bodies, in your paint. For the car model. */
-    loft?: 'coupe' | 'sedan' | 'suv' | 'hero'
+    loft?: 'coupe' | 'sedan' | 'suv' | 'pickup' | 'van' | 'hero'
     /** A model made of simple shapes, written here. See Drawing one from shapes. */
     parts?: Part[]
     /** A glTF model: `asset:<id>` for one in the asset library, or the .glb file itself as a `data:` address, which the editor writes when you drop a file in. Never a web address. */
@@ -186,6 +186,15 @@ export interface VehicleDef {
     /** How many across the back, for the car model. */
     tailCount?: number
   }
+  /** The flame out of each of its jet engines while the burner is lit; without the burner the nozzles only glow. */
+  flames?: {
+    /** The middle of each nozzle's end: forward, up, right. (m) */
+    at?: [number, number, number][]
+    /** Half as wide as a nozzle is. (m) */
+    wide?: number
+    /** How long the flame is at full burner. (m) */
+    long?: number
+  }
   /** What the prompt says to somebody beside it: Get in, Get on, Mount. Without it nobody can get out of it or into it: it is the player's own body. */
   enter?: string
   /** It is somebody on foot, who can get into the others. */
@@ -211,6 +220,10 @@ export interface VehicleDef {
     eye?: [number, number]
     /** Opens in the view from inside. */
     first?: boolean
+    /** How strongly speed shows in the view, which widens and trembles from some 100 mph on: 1 as usual, 0 not at all. The player's own setting goes over it. */
+    feel?: number
+    /** What the camera key goes round, in this order: behind it and level, locked to it as in a flight simulator (aircraft only), from inside. Without it, aeroplanes and helicopters have locked and first, whatever else flies has all three, and the rest has behind and first. */
+    views?: ('behind' | 'locked' | 'first')[]
   }
   /** Which set of keys drives it. Without it, the usual one for how it moves. */
   controls?: 'car' | 'ground' | 'foot' | 'boat' | 'rotor' | 'wing' | 'flap'
@@ -279,6 +292,8 @@ export interface VehicleDef {
       body?: number
       /** The pitch of the crackle on the burner. (Hz) */
       burner?: number
+      /** How fast it grows quieter with the way: 1 as by the way alone, less and it is heard from further off. Beside the nozzles it changes nothing. */
+      falls?: number
     }
     /** Its own crashes, squeals and guns in place of the usual ones, by the name of the sound. */
     slots?: Record<string, string[]>
@@ -334,6 +349,10 @@ export interface VehicleDef {
   places?: {
     /** Its share of the traffic, where the everyday cars together are 100. For the car model. */
     traffic?: number
+    /** How much of its share of the traffic there is on roads of 80 km/h and faster: 0 is none, 2 is twice as much. Left out: as much as on any other road. */
+    fast?: number
+    /** How much of its share there is in the middle of a large city, where the streets are full of tall buildings (a small town has none): 8 is eight times as much. The native engine goes by it; the web game takes the usual share everywhere. Left out: as much as on any other road. */
+    city?: number
     /** Its share of the cars parked at the kerb and in lots, where the everyday cars together are 100. For what goes on the ground. */
     parked?: number
     /** Its share of the boats at the shores. The built-in boats together are 7. */

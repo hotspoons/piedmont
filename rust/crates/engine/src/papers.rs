@@ -1,0 +1,18 @@
+//! What people have put on a map beside what the map is: its races, its stunts, its zones of traffic. Each is a JSON file that
+//! lies next to the map's `web` directory, as the web game has them (`/sites/<map>/courses.json`), and most maps have none.
+//! Whoever opens a map brings what there is of them; a game or a plugin can hand one over later in the same way.
+use crate::World;
+use serde_json::Value;
+
+/// the ones that are read
+pub const PAPERS: [&str; 4] = ["courses.json", "stunts.json", "points.json", "zones.json"];
+impl World {
+    /// Takes one of `PAPERS` in place of the one before; what is wrong with it is told.
+    pub fn paper(&mut self, name: &str, text: &str) {
+        // (a server that answers every address with a page of its own has no such file)
+        if !text.trim_start().starts_with('{') { return }
+        let doc: Value = match serde_json::from_str(text) { Ok(v) => v, Err(e) => { self.said.push(format!("{name}: {e}")); return } };
+        let bad = match name { "courses.json" => self.set_races(&doc), "stunts.json" => self.set_stunts(&doc), "points.json" => self.set_points(&doc), "zones.json" => self.set_zones(&doc), _ => vec![] };
+        self.said.extend(bad);
+    }
+}

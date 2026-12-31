@@ -1,0 +1,34 @@
+# The engine in Rust (docs/dev/specs/PLAN-RUST-ENGINE.md). The web game does not need it yet;
+# crates/web is the page that will take its place.
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/wasm", "crates/native", "crates/host", "crates/sample", "crates/make", "crates/model", "crates/engine", "crates/app", "crates/guest", "crates/hover", "crates/os", "crates/render", "crates/rays", "crates/view", "crates/tune", "crates/script", "crates/web", "crates/mixer", "crates/sound", "crates/speaker"]
+default-members = ["crates/core", "crates/native", "crates/host", "crates/make", "crates/model", "crates/engine", "crates/app", "crates/guest", "crates/hover", "crates/os", "crates/render", "crates/rays", "crates/view", "crates/tune", "crates/script", "crates/mixer", "crates/sound", "crates/speaker"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+# the release build without its slow last step: for playing and measuring while working
+[profile.play]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
+# tests simulate minutes of physics
+[profile.dev]
+opt-level = 1
+# (where a panic was, and no more: a debugger wants `CARGO_PROFILE_DEV_DEBUG=full`)
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 3
+debug = false

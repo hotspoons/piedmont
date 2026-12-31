@@ -1,0 +1,11 @@
+[package]
+name = "piedmont-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "A model somebody hands over (.glb), looked at, taken apart and found out: its wheels, its materials, its coarser copies. Plain bytes in, plain data out"
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+serde_json = { version = "1", features = ["preserve_order"] }

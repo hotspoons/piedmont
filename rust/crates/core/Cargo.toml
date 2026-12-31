@@ -1,0 +1,12 @@
+[package]
+name = "piedmont-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Pieces of the game with no platform in them: no files, threads, windows, GPU or clock"
+
+[dependencies]
+libm = "0.2.16"
+png = "0.18.1"
+wide = "1.8.0"

@@ -48,11 +48,11 @@ describe('standing a piece up anywhere', () => {
 
   it('puts the mouth and the exit where the lane says they are', () => {
     const ports = fixturePorts(loop())!
-    // the loop's lane runs +x across the whole 80 m and drifts one cell (+40 m) sideways
+    // the loop's lane runs +x across the whole 80 m and drifts half a cell (+20 m) sideways
     expect(ports.entry.x).toBeCloseTo(960, 3)
-    expect(ports.entry.y).toBeCloseTo(480, 3)
+    expect(ports.entry.y).toBeCloseTo(490, 3)
     expect(ports.exit.x).toBeCloseTo(1040, 3)
-    expect(ports.exit.y).toBeCloseTo(520, 3)
+    expect(ports.exit.y).toBeCloseTo(510, 3)
     // and both point along the direction of travel, which at yaw 0 is due east
     expect(ports.entry.dx).toBeCloseTo(1, 3)
     expect(ports.entry.dy).toBeCloseTo(0, 3)
@@ -64,7 +64,7 @@ describe('standing a piece up anywhere', () => {
     expect(ports.entry.dx).toBeCloseTo(0, 3)
     expect(ports.entry.dy).toBeCloseTo(1, 3)
     // the mouth has swung a quarter turn about the placement too
-    expect(ports.entry.x).toBeCloseTo(1020, 3)
+    expect(ports.entry.x).toBeCloseTo(1010, 3)
     expect(ports.entry.y).toBeCloseTo(460, 3)
   })
 
@@ -94,7 +94,7 @@ describe('standing a piece up anywhere', () => {
 
   it('is longer than the ground it covers, because it goes round', () => {
     const straightAcross = 80
-    expect(fixtureLength(loop())).toBeGreaterThan(straightAcross + 2 * Math.PI * 17)
+    expect(fixtureLength(loop())).toBeGreaterThan(straightAcross + 2 * Math.PI * 14.5)
   })
 })
 

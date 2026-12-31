@@ -99,7 +99,7 @@ about 15. If yours cannot get off the ground, the editor says so, with the numbe
 Give `model` one of four things. Without any, a plain body is made from `size`.
 
 - `"figure": "atv"`: one of the engine's own moving models. It comes with a rider who sits right.
-- `"loft": "sedan"`: one of the street's car bodies (`sedan`, `suv`, `coupe`), stretched to your `size`, for the `car` model.
+- `"loft": "sedan"`: one of the street's car bodies (`sedan`, `suv`, `coupe`, `pickup`, `van`), stretched to your `size`, for the `car` model.
 - `"parts": [ ... ]`: simple shapes, written in the definition.
 - `"gltf": "asset:<id>"`: a model from the asset library. A small one (up to 4 MB) can travel inside the definition:
   **Put a .glb file in** in the editor.
@@ -194,7 +194,7 @@ anything from elsewhere, and a web address is not taken: put the file in the lib
   the editor's Points mode, with the kind *vehicle*. Set `enter` to `null` for something that is not got into.
 - **In a level.** *What you drive* offers it, and a [traffic set](editor.md) can have it when it is on the `car` model.
 - **By itself.** `places` puts it into the world without anybody placing it, by share:
-  `"places": { "traffic": 5 }` is five of these to a hundred everyday cars; `parked` is the same among the parked cars;
+  `"places": { "traffic": 5 }` is five of these to a hundred everyday cars; `fast` says how much of that is left on roads of 80 km/h and faster (`"fast": 0.3`), and `city` how many times that there is in the middle of a large city, in the native engine only (`"city": 8`); `parked` is the same among the parked cars;
   `moored` puts boats at the shores, where the game's own are 7 together. A copy does not take these over.
 
 ## Doing what no number can say
@@ -336,7 +336,7 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 |---|---|---|---|
 | `model` | group |  | What is drawn. Give one of `figure`, `loft`, `parts` or `gltf`. With none, a plain body with wheels is made from the size. |
 | `model.figure` | text |  | One of the engine's own moving models, by name: motorcycle, atv, bicycle, tricycle, scooter, skateboard, skates, jetski, motorboat, rowboat, kayak, helicopter, plane, jet, ornithopter, drone, ufo, horse, deer, fox, bird, winged, person. |
-| `model.loft` | `coupe`, `sedan`, `suv`, `hero` |  | One of the street's car bodies, in your paint. For the car model. |
+| `model.loft` | `coupe`, `sedan`, `suv`, `pickup`, `van`, `hero` |  | One of the street's car bodies, in your paint. For the car model. |
 | `model.parts` | list of shapes |  | A model made of simple shapes, written here. See Drawing one from shapes. |
 | `model.gltf` | text |  | A glTF model: `asset:<id>` for one in the asset library, or the .glb file itself as a `data:` address, which the editor writes when you drop a file in. Never a web address. |
 | `model.turn` | number, °, -360 to 360 |  | Turns a glTF model about its upright axis, for one whose nose does not point along +x. |
@@ -371,6 +371,10 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 | `lamps.noRed` | true or false |  | No red light behind: a boat has none. |
 | `lamps.headCount` | whole number |  | How many across the front, for the car model. |
 | `lamps.tailCount` | whole number |  | How many across the back, for the car model. |
+| `flames` | group |  | The flame out of each of its jet engines while the burner is lit; without the burner the nozzles only glow. |
+| `flames.at` | list of 3 numbers |  | The middle of each nozzle's end: forward, up, right. |
+| `flames.wide` | number, m, 0.02 to 5 |  | Half as wide as a nozzle is. |
+| `flames.long` | number, m, 0.1 to 60 |  | How long the flame is at full burner. |
 
 ### Getting in, the view and the controls
 
@@ -388,6 +392,8 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 | `camera.look` | number, m, -5 to 40 |  | The height it looks at. |
 | `camera.eye` | 2 numbers, m |  | The eye for the view from inside: forward and up. |
 | `camera.first` | true or false |  | Opens in the view from inside. |
+| `camera.feel` | number, 0 to 3 |  | How strongly speed shows in the view, which widens and trembles from some 100 mph on: 1 as usual, 0 not at all. The player's own setting goes over it. |
+| `camera.views` | list of `behind`, `locked`, `first` |  | What the camera key goes round, in this order: behind it and level, locked to it as in a flight simulator (aircraft only), from inside. Without it, aeroplanes and helicopters have locked and first, whatever else flies has all three, and the rest has behind and first. |
 | `controls` | `car`, `ground`, `foot`, `boat`, `rotor`, `wing`, `flap` |  | Which set of keys drives it. Without it, the usual one for how it moves. |
 | `hud` | list of `speed`, `gear`, `rpm`, `heading`, `road`, `elevation` |  | Which instruments the dashboard shows. Without it, all that it has. |
 
@@ -426,6 +432,7 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 | `sounds.roar` | group |  | A jet's noise. |
 | `sounds.roar.body` | number, Hz, 20 to 8000 |  | The pitch of the roar. |
 | `sounds.roar.burner` | number, Hz, 5 to 2000 |  | The pitch of the crackle on the burner. |
+| `sounds.roar.falls` | number, 0.05 to 2 |  | How fast it grows quieter with the way: 1 as by the way alone, less and it is heard from further off. Beside the nozzles it changes nothing. |
 | `sounds.slots` | lists of clips by name |  | Its own crashes, squeals and guns in place of the usual ones, by the name of the sound. |
 | `sounds.horn` | text |  | The clip of its horn, in place of the usual one for its size. |
 
@@ -460,6 +467,8 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 | `suits` | list of texts |  | The library's kinds of model it goes well with: hero-car, traffic, emergency, commercial-vehicle, motorcycle. The editor offers it first for those. |
 | `places` | group |  | Where the world puts it by itself. Never inherited: a copy of a boat does not double the boats. |
 | `places.traffic` | number, 0 to 1000 | `0` | Its share of the traffic, where the everyday cars together are 100. For the car model. |
+| `places.fast` | number, 0 to 10 |  | How much of its share of the traffic there is on roads of 80 km/h and faster: 0 is none, 2 is twice as much. Left out: as much as on any other road. |
+| `places.city` | number, 0 to 100 |  | How much of its share there is in the middle of a large city, where the streets are full of tall buildings (a small town has none): 8 is eight times as much. The native engine goes by it; the web game takes the usual share everywhere. Left out: as much as on any other road. |
 | `places.parked` | number, 0 to 1000 | `0` | Its share of the cars parked at the kerb and in lots, where the everyday cars together are 100. For what goes on the ground. |
 | `places.moored` | number, 0 to 1000 | `0` | Its share of the boats at the shores. The built-in boats together are 7. |
 

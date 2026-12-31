@@ -13,6 +13,8 @@ export interface Going {
   boost: boolean
   /** m over the ground */
   height: number
+  /** what the vehicle's own file says of it (`camera.feel`), 1 as usual */
+  much?: number
 }
 
 const smooth = (x: number, a: number, b: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
@@ -36,19 +38,19 @@ export class SpeedFeel {
   step(dt: number, g: Going | null, calm = false): void {
     if (dt <= 0) return
     this.t += dt
-    const speed = g?.speed ?? 0
+    const speed = g?.speed ?? 0, much = calm ? 0 : g?.much ?? 1
     // a change of vehicle is not a push
     const jump = this.was === null || Math.abs(speed - this.was) > 60 * dt + 4
     const pushed = jump ? 0 : (speed - this.was!) / dt
     this.was = g ? speed : null
     this.push += (pushed - this.push) * (1 - Math.exp(-3 * dt))
-    const fast = calm ? 0 : smooth(speed, FROM, FULL), lit = !calm && g?.boost ? smooth(speed, FROM, FROM * 2) : 0
+    const fast = smooth(speed, FROM, FULL), lit = g?.boost ? smooth(speed, FROM, FROM * 2) : 0
     const k = 1 - Math.exp(-2.2 * dt)
-    this.wide += (T.SPEED_FOV * (fast * 0.75 + lit * 0.25) - this.wide) * k
-    const drop = calm ? 0 : Math.min(0.3, Math.max(-0.12, this.push * 0.014)) * smooth(speed, FROM * 0.5, FROM * 1.5)
+    this.wide += (T.SPEED_FOV * (fast * 0.75 + lit * 0.25) * much - this.wide) * k
+    const drop = Math.min(0.3, Math.max(-0.12, this.push * 0.014)) * smooth(speed, FROM * 0.5, FROM * 1.5) * much
     this.back += (1 + drop - this.back) * k
     const low = g ? 1 - smooth(g.height, 25, 160) : 0
-    this.tremble += (T.SPEED_SHAKE * (smooth(speed, 90, 280) * low * 0.16 + lit * 0.07) * (calm ? 0 : 1) - this.tremble) * k
+    this.tremble += (T.SPEED_SHAKE * (smooth(speed, 90, 280) * low * 0.16 + lit * 0.07) * much - this.tremble) * k
   }
 
   /** after the camera has been placed for the frame. `still`: the game is paused, and so is the tremble */

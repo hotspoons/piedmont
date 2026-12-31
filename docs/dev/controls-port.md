@@ -9,6 +9,14 @@ View `b8`, D-pad up/down/left/right `b12`–`b15`.
 - D-pad down opens the whole map in every mode, and nothing else on the pad does. Left trigger never does.
 - No two actions of one mode share a pad button unless `SHARED` in `apps/game/test/padlayout.test.ts` says why.
 - D-pad left/right, Shift+Tab/Tab: the vehicle before, the next. A game's own binding of the D-pad comes first.
+- In the Rust engine those two stay in the group of the vehicle the player is in: on land, in the air, on the water, by one's
+  own strength. D-pad up, or H (Shift+H back), goes to the next group and to what was last used in it, else to its first; a
+  group of which nothing can be had here, as boats without water, is passed over. Where a game offers one of a group only, left and right go on to
+  the next group. The group comes from the file (`Library::group`, `engine/vehicles.rs`): the movement's medium is air or
+  water; own strength is `person`, class `board`, legs that nobody mounts, or wheels without an engine's sound and no faster
+  than 16 m/s; all else is on land. In a group those on foot come first, and then by `order`.
+- In the Rust engine the camera has one direction everywhere, in a car, on foot, riding, flying and set free: mouse or right stick down looks
+  down. "Mouse's camera" and "Pad's camera" in the menu turn that over, each for itself. The stick that flies is no part of it.
 - Walking in first person is no mode. `walk` is an old name for `walk-third` seen in first person: a saved game, a level or
   a program that names it gets that. The view key (C, View) changes between the two.
 
@@ -21,7 +29,7 @@ once; letting go earlier is a tap.
 |---|---|---|
 | Y: reset, or set free on foot | 0.7 | in or out |
 | the switch between vehicles: a new one | 0.5 | the switch alone |
-| D-pad up at a car with things in it | 0.35 | nothing |
+| D-pad up at a car with things in it (web; in Rust it is the next group) | 0.35 | nothing |
 | the map: go there | 0.7 | sets or removes the mark |
 
 ## A new vehicle

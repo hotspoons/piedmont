@@ -30,7 +30,9 @@ For how things work now, read the pages in [docs/dev](../README.md) and the code
 | Doc | About |
 |---|---|
 | [PLAN-PORTABLE-ENGINE.md](PLAN-PORTABLE-ENGINE.md) | one simulation, many targets: a wasm game loop with a host/guest API, a native host, and more dynamics than driving |
+| [PLAN-RUST-ENGINE.md](PLAN-RUST-ENGINE.md) | study and proof of concept for the above: Rust core, module hooks, TypeScript games natively, our renderer without a browser, measured |
 | [PLAN-UI.md](PLAN-UI.md) | the interface redesigned: every control, its route and its MCP tool, and what is wrong with it |
+| [VIEWS-COCKPITS-UPSCALING.md](VIEWS-COCKPITS-UPSCALING.md) | **live**: the Rust version's upscaling, cockpits, split screen and race markers, in phases, and the rules for all of them |
 | [PLAN-WORLD-SCALE.md](PLAN-WORLD-SCALE.md) | the map from a road band to a world of any size; points at the three below |
 | [PLAN-OPEN-WORLD.md](PLAN-OPEN-WORLD.md) | from a road band to a world: trees and ground not tied to roads |
 | [PLAN-STREAMING-WORLD.md](PLAN-STREAMING-WORLD.md) | from a compiled site to a streamed world |

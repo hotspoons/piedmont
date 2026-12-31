@@ -1,0 +1,22 @@
+[package]
+name = "piedmont-view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "What the engine's world looks like, as the renderer's plain data. No window, files, threads or clock"
+
+[dependencies]
+piedmont-make = { path = "../make" }
+piedmont-tune = { path = "../tune" }
+piedmont-core = { path = "../core" }
+piedmont-engine = { path = "../engine" }
+piedmont-render = { path = "../render" }
+ab_glyph = "0.2.33"
+earcut = "0.4"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"] }
+serde_json = "1"
+
+[dev-dependencies]
+piedmont-os = { path = "../os" }
+libc = "0.2"

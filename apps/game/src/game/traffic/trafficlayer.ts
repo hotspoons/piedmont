@@ -283,6 +283,8 @@ const BLAST_DENT_MIN = 0.1
 
 /** what a definition's `places.traffic` is measured against: all the street's own cars together */
 const EVERYDAY = 100
+/** m/s: from here on a road is a fast one (`places.fast`) */
+const FAST = 22
 /** as many colours of one type as are made for the street */
 const PAINTS = 6
 
@@ -408,14 +410,14 @@ export class TrafficLayer {
    * is a car drawn as a box (reported). A level that says "traffic" gets traffic.
    */
   /** the vehicles whose definition puts them on the road (`places.traffic`), beside a hundred of the street's own cars */
-  private types: { id: string; share: number }[] = []
+  private types: { id: string; share: number; fast: number }[] = []
   private async prepareTypes(): Promise<void> {
-    const next: { id: string; share: number }[] = []
+    const next: typeof this.types = []
     for (const v of VEHICLES.list()) {
       const share = v.def.places.traffic ?? 0
       if (!v.doc || share <= 0) continue
       if (!await this.typeModel(v)) continue
-      next.push({ id: v.id, share })
+      next.push({ id: v.id, share, fast: v.def.places.fast ?? 1 })
     }
     this.types = next
   }
@@ -429,11 +431,13 @@ export class TrafficLayer {
     this.warm?.(first)
     return true
   }
-  private typeFor(rand: () => number): string | null {
+  /** `limit`: m/s on the road it is put on, where that is known already */
+  private typeFor(rand: () => number, limit = 0): string | null {
     if (!this.types.length) return null
-    let r = rand() * (EVERYDAY + this.types.reduce((n, t) => n + t.share, 0)) - EVERYDAY
+    const share = (t: { share: number; fast: number }) => t.share * (limit >= FAST ? t.fast : 1)
+    let r = rand() * (EVERYDAY + this.types.reduce((n, t) => n + share(t), 0)) - EVERYDAY
     if (r < 0) return null
-    for (const t of this.types) if ((r -= t.share) < 0) return t.id
+    for (const t of this.types) if ((r -= share(t)) < 0) return t.id
     return null
   }
 
@@ -613,7 +617,7 @@ export class TrafficLayer {
   /** one car: at its slot, or, without one, wherever there is room for it */
   private spawnOne(slot: TrafficSlot | null): void {
     const { usable, rand } = this, d = this.drivers!
-    const which = usable.mix.length ? (pick(usable, rand) ?? usable.mix[0].vehicle) : (this.typeFor(rand) ?? '__default')
+    const which = usable.mix.length ? (pick(usable, rand) ?? usable.mix[0].vehicle) : (this.typeFor(rand, slot ? this.roads[slot.chain].limit_ms : 0) ?? '__default')
     const own = which === '__default' ? streetCar(rand) : null
     const known = own ? null : this.models.get(which)!, coat = known?.others?.length ? Math.floor(rand() * (known.others.length + 1)) : 0
     const m = own ?? (coat ? { ...known!, object: known!.others![coat - 1] } : known!)

@@ -29,6 +29,8 @@ export interface Camera {
   /** how far behind and above what it looks at, m */
   back: number
   up: number
+  /** how much speed shows in the view (move/speedfeel.ts), 1 as usual */
+  feel?: number
   /** the height it looks at, above the feet or wheels, m */
   look: number
   /** the eye for the first-person view: forward and up from the feet, m */

@@ -1,0 +1,17 @@
+[package]
+name = "piedmont-hover"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The sample extension: the car's springs, tyres and engine replaced by a hovercraft's, as a WebAssembly module and as Rust compiled in"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+piedmont-guest = { path = "../guest" }
+
+# only for examples/hover.rs, the game with it compiled in
+[dev-dependencies]
+piedmont = { path = "../app", default-features = false }

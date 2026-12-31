@@ -1,0 +1,50 @@
+[package]
+name = "piedmont"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The native game: a window, a graphics card, a keyboard and a pad round piedmont-engine"
+
+[features]
+default = ["v8", "quickjs"]
+v8 = ["piedmont-host/v8"]
+quickjs = ["piedmont-host/quickjs"]
+
+[dependencies]
+piedmont-engine = { path = "../engine" }
+piedmont-os = { path = "../os" }
+piedmont-render = { path = "../render" }
+piedmont-rays = { path = "../rays" }
+piedmont-view = { path = "../view" }
+piedmont-sound = { path = "../sound" }
+piedmont-speaker = { path = "../speaker" }
+piedmont-host = { path = "../host", default-features = false }
+png = "0.18.1"
+pollster = "1.0.3"
+serde_json = "1"
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "vulkan"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev = "0.13"
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["metal", "vulkan-portability"] }
+gilrs = "0.11"
+# (the versions winit has)
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5.2"
+objc2-app-kit = { version = "0.2.2", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSMenu", "NSMenuItem", "NSResponder"] }
+objc2-foundation = { version = "0.2.2", default-features = false, features = ["std", "NSString", "NSThread"] }
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["dx12"] }
+# (by XInput: the other way, Windows.Gaming.Input, hears a pad only while a window of a certain kind has the focus)
+gilrs = { version = "0.11", default-features = false, features = ["xinput"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+piedmont-core = { path = "../core" }
+piedmont-tune = { path = "../tune" }
+rapier3d = { version = "=0.36.1", features = ["enhanced-determinism"] }

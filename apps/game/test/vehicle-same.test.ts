@@ -1,5 +1,5 @@
 // The built-in vehicles were tables in the source before they were definitions. This holds them to what they were:
-// the same numbers, and the same few seconds of driving to the last digit.
+// the same numbers, and the same few seconds of driving.
 //
 // `data/vehicles-before.json` was written from the old tables. When a vehicle is changed ON PURPOSE, write it again:
 //   VEHICLES_WRITE=1 npx vitest run test/vehicle-same.test.ts      and read the diff.
@@ -92,8 +92,9 @@ describe('the vehicles of before', () => {
     expect(is.templates).toEqual(was.templates)
     expect(is.presets).toEqual(was.presets)
   })
-  it('move as they moved, to the last digit', () => {
-    for (const [id, r] of Object.entries(was.runs)) expect(is.runs[id], id).toEqual(r)
+  it('move as they moved', () => {
+    // (sine and power differ in their last digit from one processor to another)
+    for (const [id, r] of Object.entries(was.runs)) is.runs[id].forEach((row, i) => row.forEach((v, k) => expect(Math.abs(v - r[i][k]), `${id} ${i} ${k}: ${v} and ${r[i][k]}`).toBeLessThan(1e-9 * Math.max(1, Math.abs(r[i][k])))))
   })
   it('and so do the cars, in the physics', () => {
     expect(Object.keys(was.cars)).toHaveLength(20)

@@ -56,7 +56,7 @@ jobs:
       - id: unittests
         name: unit tests
         shell: bash
-        run: docker run --rm -v "$PWD/bake/tests:/app/tests:ro" -w /app --entrypoint python piedmont-bake:test -m unittest discover -s tests -v 2>&1 | tee ci-unittest.log
+        run: docker run --rm -v "$PWD/bake/tests:/app/tests:ro" -w /app --entrypoint sh piedmont-bake:test -c "pip install -q pytest && python -m pytest tests -v" 2>&1 | tee ci-unittest.log
 
       # only the failing tests and their tracebacks, on the run's summary page (scripts/ci-failures.mjs)
       - name: What failed

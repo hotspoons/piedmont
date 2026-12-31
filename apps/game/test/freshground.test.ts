@@ -4,7 +4,8 @@ import { Terrain } from '@apex/engine/physics/terrain'
 import { loadRapier } from '@apex/engine/physics/rapier'
 import { FreshGround } from '../src/game/world/freshground'
 
-const settle = (t: Terrain) => { for (let i = 0; i < 3000; i++) { t.update(0, 0, 1, 2); if (!t.stats.built && i > 5) return } }
+const settle = (t: Terrain) => { // (an update that lays nothing may only have run out of time, on a slow machine)
+  for (let i = 0, idle = 0; i < 3000 && idle < 20; i++) { t.update(0, 0, 1, 2); idle = t.stats.built ? 0 : idle + 1 } }
 /** 72 spots within 80 m, round and round, as physics.ts asks */
 const spot = (n: number) => { const r = 12 + 68 * Math.sqrt((n % 72) / 72), a = (n % 72) * 2.39996; return [Math.cos(a) * r, Math.sin(a) * r] as const }
 

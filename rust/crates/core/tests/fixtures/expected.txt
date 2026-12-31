@@ -1,0 +1,11 @@
+shape f6293a01
+detail d7cb1ea0
+field 00375bed
+levels 934573cb
+grid1 5ebb430a fa8b713b 10632962 89dd1e57
+grid3 6d6cc873 b363412b a4412408 ed57e0a5
+traffic 1 60 0 4dfcaf18
+traffic 2 180 0 61bf6031
+traffic 3 60 1 c861afa5
+traffic 4 180 1 c11e9d77
+traffic 5 320 1 fb147eee

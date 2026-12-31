@@ -25,7 +25,8 @@
 
 import * as THREE from 'three'
 import { ROAD_HALF_WIDTH } from '@apex/stunt-pieces/geometry'
-import { fixturePath, tangentOf, type Pose, type StuntFixture } from './stunts'
+import { fixturePath, shellGeometry, tangentOf, type Pose, type StuntFixture } from './stunts'
+import { shapeOf } from './pieces'
 
 /** Site frame (x east, y north, z up) to three's (x east, y up, z south). The only place it happens. */
 function v3(x: number, y: number, z: number, out = new THREE.Vector3()): THREE.Vector3 {
@@ -213,7 +214,9 @@ export function buildFixture(
     group.add(r.group)
   }
   add(parts.approach, `approach:${f.id}`)
-  add(parts.through, `stunt:${f.id}`)
+  const shape = shapeOf(f.piece)
+  if (shape !== 'flat' && parts.through.length > 1) made.push(buildShell(parts.through, shape, group, { ...opts, name: `stunt:${f.id}` }))
+  else add(parts.through, `stunt:${f.id}`)
   add(parts.departure, `departure:${f.id}`)
   return {
     group,
@@ -222,6 +225,29 @@ export function buildFixture(
   }
 }
 
+
+/** a tunnel, or a bend with its wall: one surface, seen from both sides */
+function buildShell(path: Pose[], shape: 'tube' | 'bowl', into: THREE.Group, opts: RibbonOpts): Ribbon {
+  const g = shellGeometry(path, shape)
+  const at = new Float32Array(g.positions.length)
+  for (let i = 0; i < at.length; i += 3) [at[i], at[i + 1], at[i + 2]] = [g.positions[i], g.positions[i + 2], -g.positions[i + 1]]
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.BufferAttribute(at, 3))
+  geom.setIndex(new THREE.BufferAttribute(g.indices, 1))
+  geom.computeVertexNormals()
+  geom.computeBoundingSphere()
+  // (its own surface: the road's needs places on a picture, which a tube has none of)
+  const mat = new THREE.MeshStandardMaterial({ color: opts.colour ?? 0x2b2f36, roughness: 0.92, metalness: 0, side: THREE.DoubleSide })
+  const mesh = new THREE.Mesh(geom, mat)
+  mesh.name = opts.name ?? 'stunt-shell'
+  mesh.receiveShadow = true
+  const group = new THREE.Group()
+  group.add(mesh)
+  const kerbs = opts.kerbs && shape === 'bowl' ? buildKerbs(path, opts.halfWidth ?? ROAD_HALF_WIDTH, `${mesh.name}:kerbs`) : null
+  if (kerbs) group.add(kerbs.group)
+  into.add(group)
+  return { group, path, dispose: () => { geom.dispose(); mat.dispose(); kerbs?.dispose() } }
+}
 
 /* ---- the red and white ------------------------------------------------------------------------ */
 

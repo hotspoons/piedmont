@@ -1,0 +1,68 @@
+# Where Piedmont stands
+
+One line for each feature. Updated 31 December 2026. How the later work is meant to go: [dev/roadmap.md](dev/roadmap.md).
+
+**Done**: in the main line of work, `look/rust`. **Testing**: written, and in the last tests before it goes in. **Started**: some of it is written. **Planned**: agreed, not begun.
+
+## New, on the public site
+
+| Feature | State |
+|---|---|
+| Punching and other attacks on foot | Done |
+| Loops that are smooth to drive into and out of | Done |
+| Every stunt piece, placed by the game or by hand in the editor: tunnels, drawbridges, corkscrews, banked turns | Done |
+| Number of stunts per square kilometer in the tuning panel | Done |
+| Games can change or switch off any built-in behavior | Done |
+| Grass blades as soft as they were before | Done |
+| Three styles of ground grass to compare | Done |
+| Mouse and controller only while the game's window is in front | Done |
+| Gravity in the tuning panel works for everything | Done |
+| Smooth ring while a button is held | Done |
+
+## In the last tests
+
+| Feature | State |
+|---|---|
+| Pictures of weapons and spells on the screen | Testing |
+| "Repair the world" in the pause menu | Testing |
+| The view widens and trembles at high speed (off, low or full) | Testing |
+| Calmer corn and soy fields | Testing |
+| Small map keeps up in fast flight, and comes back after a lost connection | Testing |
+
+## Next, in this order
+
+| | Feature | State |
+|---|---|---|
+| 1 | `look/rust` merged into `main` | Ready: waits for a person to press the button |
+| 2 | Windows package brought up to date | Planned |
+| 3 | Ray tracing only for reflections, ambient occlusion and bounced light, together with upscaling (our own, FSR, MetalFX, DLSS) | Planned |
+| 4 | Eyes that adapt to bright and dark | Planned |
+| 5 | Slopes too steep to walk, aircraft that take damage | Started |
+| 6 | Linux package | Planned |
+
+## Bigger pieces of work
+
+| Feature | State |
+|---|---|
+| The editor moves onto the Rust engine | Planned |
+| The TypeScript engine is deleted, the Rust engine becomes the main project, few folders in the root | Planned, after the editor |
+| One command that fetches all data and builds a world, with ready recipes and a guide | Planned |
+| What games can do in TypeScript: a look for each kind of thing, coarser shapes, camera and scenes, races in legs | Planned |
+| Game: air races through rings | Planned, first of the games |
+| Game: Turbo Radrun on real roads | Planned |
+| Game: Stuntin' in this engine | Planned |
+| Game: relay on foot, by jet ski, car, helicopter and parachute | Planned |
+
+## Also on the list
+
+| Feature | State |
+|---|---|
+| Better aircraft models, inside and out | Started |
+| Menu themes for each world | Started |
+| Evenly loud sound | Planned |
+| Rocks on slopes, better water edges | Started |
+| Split screen | Started |
+| Realistic handling and reference cars | Planned |
+| Craters and damage to buildings | Planned |
+| Maps joined at their borders | Started |
+| Multiplayer, VR, steering wheels with force feedback, trains, new characters | Ideas: [dev/wishlist.md](dev/wishlist.md) |

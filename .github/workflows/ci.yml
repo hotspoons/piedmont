@@ -96,12 +96,12 @@ jobs:
       - name: Install
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q gdal-bin
-          pip install -r bake/requirements.txt
+          pip install -r bake/requirements.txt pytest
       - id: unittests
-        name: python -m unittest discover -s tests
+        name: python -m pytest tests
         shell: bash
         working-directory: bake
-        run: python -m unittest discover -s tests -v 2>&1 | tee ../ci-unittest.log
+        run: python -m pytest tests -v 2>&1 | tee ../ci-unittest.log
       - name: What failed
         if: failure() && steps.unittests.outcome == 'failure'
         run: node scripts/ci-failures.mjs "bake unit tests" ci-unittest.log >> "$GITHUB_STEP_SUMMARY"

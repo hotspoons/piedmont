@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piedmont</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #080a0d; color: #eceff3; font: 15px/1.5 "IBM Plex Sans", system-ui, sans-serif; overflow: hidden }
+  canvas { display: block; width: 100vw; height: 100vh; outline: none; touch-action: none }
+  /* (the colours of the menu: crates/view/src/style.rs) */
+  #say { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); box-sizing: border-box; width: max-content; max-width: min(460px, 100vw - 32px); max-height: calc(100vh - 32px); overflow: auto; padding: 18px 26px; border: 1px solid #3d4550; border-radius: 12px; background: #15181cf7; text-align: center; white-space: pre-line; overflow-wrap: anywhere; pointer-events: none }
+  #cost { position: fixed; top: 8px; right: 8px; margin: 0; padding: 6px 10px; border-radius: 8px; background: #15181ce0; font: 12px/1.5 ui-monospace, monospace; white-space: pre; pointer-events: none }
+  [hidden] { display: none !important }
+</style>
+<script type="importmap">{ "imports": { "@apex/program": "./lib/@apex/program.js", "@apex/core": "./lib/@apex/core.js", "native": "./lib/native.js" } }</script>
+<canvas id="view" tabindex="0" aria-label="The game"></canvas>
+<div id="say" role="status">Starting</div>
+<pre id="cost" hidden></pre>
+<!-- (what is asked for again, web/again.ts, is itself in what may not come: then the page is opened again) -->
+<script>
+  function lost() {
+    let n = 9
+    try { n = +(sessionStorage.getItem('again') ?? 0); sessionStorage.setItem('again', n + 1) } catch { /* it cannot count, so it does not try */ }
+    if (n < 6) setTimeout(() => location.reload(), 500 * 2 ** n)
+    else { try { sessionStorage.removeItem('again') } catch { /* nothing is kept */ } document.getElementById('say').textContent = 'The game could not be loaded. Check your connection, then reload the page.' }
+  }
+</script>
+<script type="module" src="./main.js" onerror="lost()"></script>
+</html>

@@ -1,0 +1,48 @@
+# What the game takes from macOS besides libSystem (link.py). Written by hand from what the linker missed: names and places
+# only, nothing of Apple's. A library with nothing under it is asked for by some crate and is only loaded.
+/usr/lib/libobjc.A.dylib
+    _class_addIvar _class_addMethod _class_addProtocol _class_getInstanceMethod _class_getInstanceVariable _class_getName _class_isMetaClass
+    _ivar_getOffset _method_getImplementation _method_setImplementation _objc_alloc _objc_allocateClassPair _objc_autoreleasePoolPop
+    _objc_autoreleasePoolPush _objc_autoreleaseReturnValue _objc_destroyWeak _objc_getClass _objc_getProtocol _objc_initWeak _objc_loadWeakRetained
+    _objc_msgSend _objc_msgSendSuper _objc_registerClassPair _objc_release _objc_retain _objc_retainAutoreleasedReturnValue _object_getClass
+    _protocol_getName _sel_getName _sel_registerName
+/usr/lib/libiconv.2.dylib
+/usr/lib/libc++.1.dylib
+/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox
+    _AudioQueueAllocateBuffer _AudioQueueDispose _AudioQueueEnqueueBuffer _AudioQueueNewOutput _AudioQueueStart
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices
+/System/Library/Frameworks/ColorSync.framework/Versions/A/ColorSync
+    _CGDisplayCreateUUIDFromDisplayID _CGDisplayGetDisplayIDFromUUID
+/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
+    _UCKeyTranslate
+/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+    _NSAppKitVersionNumber _NSAppearanceNameAqua _NSFilenamesPboardType _NSViewFrameDidChangeNotification
+/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon
+    _TISCopyCurrentKeyboardLayoutInputSource _TISGetInputSourceProperty _kTISPropertyUnicodeKeyLayoutData
+/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+    _CFAbsoluteTimeGetCurrent _CFArrayCreate _CFArrayGetCount _CFArrayGetValueAtIndex _CFCopyDescription _CFDataGetBytePtr _CFDictionaryCreate
+    _CFGetTypeID _CFNumberCreate _CFNumberGetTypeID _CFNumberGetValue _CFRelease _CFRetain _CFRunLoopAddObserver _CFRunLoopAddTimer
+    _CFRunLoopGetCurrent _CFRunLoopGetMain _CFRunLoopObserverCreate _CFRunLoopPerformBlock _CFRunLoopRun _CFRunLoopTimerCreate
+    _CFRunLoopTimerInvalidate _CFRunLoopTimerSetNextFireDate _CFRunLoopWakeUp _CFStringCreateWithBytesNoCopy _CFStringCreateWithCString
+    _CFStringGetBytes _CFStringGetLength _CFStringGetTypeID _CFUUIDGetUUIDBytes _kCFAllocatorDefault _kCFAllocatorNull _kCFRunLoopCommonModes
+    _kCFRunLoopDefaultMode _kCFTypeArrayCallBacks _kCFTypeDictionaryKeyCallBacks _kCFTypeDictionaryValueCallBacks
+/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+    _CGAcquireDisplayFadeReservation _CGAssociateMouseAndMouseCursorPosition _CGColorSpaceCreateWithName _CGDisplayBounds _CGDisplayCapture
+    _CGDisplayCopyDisplayMode _CGDisplayFade _CGDisplayModeGetRefreshRate _CGDisplayModeRelease _CGDisplayModeRetain _CGDisplayModelNumber
+    _CGDisplayPixelsHigh _CGDisplayPixelsWide _CGDisplayRelease _CGDisplaySetDisplayMode _CGGetActiveDisplayList _CGMainDisplayID
+    _CGReleaseDisplayFadeReservation _CGRestorePermanentDisplayConfiguration _CGShieldingWindowLevel _kCGColorSpaceDisplayP3
+    _kCGColorSpaceExtendedLinearSRGB _kCGColorSpaceExtendedSRGB _kCGColorSpaceSRGB
+/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo
+    _CVDisplayLinkCreateWithCGDisplay _CVDisplayLinkGetNominalOutputVideoRefreshPeriod _CVDisplayLinkRelease
+/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+    _NSKeyValueChangeNewKey _NSKeyValueChangeOldKey
+/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
+    _IOHIDDeviceCopyMatchingElements _IOHIDDeviceGetProperty _IOHIDDeviceGetService _IOHIDElementGetChildren _IOHIDElementGetCookie
+    _IOHIDElementGetLogicalMax _IOHIDElementGetLogicalMin _IOHIDElementGetType _IOHIDElementGetUsage _IOHIDElementGetUsagePage _IOHIDManagerCreate
+    _IOHIDManagerOpen _IOHIDManagerRegisterDeviceMatchingCallback _IOHIDManagerRegisterDeviceRemovalCallback _IOHIDManagerRegisterInputValueCallback
+    _IOHIDManagerScheduleWithRunLoop _IOHIDManagerSetDeviceMatchingMultiple _IOHIDManagerUnscheduleFromRunLoop _IOHIDValueGetElement
+    _IOHIDValueGetIntegerValue _IOObjectRelease _IOObjectRetain _IORegistryEntryGetRegistryEntryID
+/System/Library/Frameworks/Metal.framework/Versions/A/Metal
+    _MTLCopyAllDevices
+/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
+# A function that Apple's documentation does not name is not taken from a Mac at all: crates/app/src/mac.rs has the three of them.
