@@ -4,6 +4,8 @@
 //!
 //! Three things go between them: `NOW` numbers both can read and write, so that a frame costs no call for each; `num`,
 //! a question with a number for an answer; and `ask`, anything rarer, as JSON. `ABI` there and here is their version.
+// (of two questions with one name only the first would ever be answered)
+#![deny(unreachable_patterns)]
 use piedmont_engine::{armout::{ArmOut, Held, IDS}, arms::{Blast, Glow, Noise, Numbers}, car::{turn, Controls}, looks::Ease, modes::{place::From, row::Body, Intent}, physics::{only, Layer}, questions::{lie, Question}, registry::Rate, rides, Board, Person, Spell, vehicles::colour, weather::Choice, Game, Kind, Mark, World};
 use serde_json::{json, Value};
 use std::{cell::{Cell, RefCell}, ptr::NonNull, rc::Rc};
@@ -266,7 +268,7 @@ impl Door for Hands<'_> {
             "settings" => w.say_settings(),
             "setting" => json!(w.set_setting(&text(&v[0]), n(&v[1]))),
             // how the menu looks while this game is played: `theme.rs` in the engine; what is wrong with it
-            "menu" => json!(w.game_menu(&v)),
+            "theme" => json!(w.game_menu(&v)),
             "hide" => { w.hide(&text(&v[0]), v[1] == true); Value::Null }
             "time" => json!(w.set_time(&text(&v))),
             "weather" => { let t = text(&v); match Choice::named(match t.as_str() { "cloud" => "cloudy", "wet" => "overcast", "real" => "simulated", t => t }) { Some(c) => { w.weather.choose(c); json!(true) } None => json!(false) } }

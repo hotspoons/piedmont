@@ -109,6 +109,26 @@ fn a_game_sets_the_hour_the_weather_and_what_is_shown_and_leaves() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+/// Both are called a menu: the choices a game puts on the screen, and how the game's own menu looks while it is played.
+#[test]
+#[ignore = "needs rust/dist, from tools/build-script.mjs"]
+fn a_game_shows_its_choices_and_dresses_the_menu() {
+    let dist = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist"));
+    let dir = std::env::temp_dir().join(format!("piedmont-choices-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("choices.ts");
+    std::fs::write(&file, "import { defineGame } from '@apex/program'\nexport default defineGame({ title: 'Choices', setup(api) {\n  const bad = (globalThis as any).engine.menu('neon'); if (bad.length !== 1) throw new Error('nobody read the theme')\n  ;(globalThis as any).engine.menu('garage')\n  api.ui.menu({ title: 'Shop', items: [{ id: 'a', label: 'Lamp' }, { id: 'b', label: 'Oil', off: true }], pick: () => {} })\n} })\n").unwrap();
+    for engine in ["v8", "quickjs"] {
+        let mut g = slab();
+        let p = live::attach(&mut g, &file, dist, engine).unwrap();
+        g.frame(1.0 / 60.0);
+        let s = p.borrow_mut().state(&mut g.world);
+        assert!(s["error"].is_null(), "{engine}: {s}");
+        let m = g.world.board.menu.as_ref().unwrap_or_else(|| panic!("{engine}: its choices are not shown: {:?}", g.world.said));
+        assert_eq!((m.title.as_str(), m.rows.len()), ("Shop", 2), "{engine}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
 /// a program's pistol is in the hand on foot, out of the window of a car off the street, and what it hits is hit
 #[test]
 #[ignore = "needs rust/dist, from tools/build-script.mjs"]
