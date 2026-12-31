@@ -1,7 +1,9 @@
 //! How much is drawn, and holding the picture's rate. A level is a set of the tuning panel's own numbers; the governor
 //! takes from them, one small step at a time, where it saves most and is seen least, and gives back in the other order
 //! as soon as there is room (`game/session/detail.ts`, `governor.ts`). What somebody turned in the panel it leaves alone.
-//! Not one number here makes a target or a buffer of another size: that would be a jolt of its own.
+//! Not one number of these makes a target or a buffer of another size: that would be a jolt of its own. How many of the
+//! screen's dots are drawn does, so that goes in one step as far as it has to. On a screen with very many of them it goes
+//! first, as it saves most there and is seen least; on any other it goes last.
 use std::collections::BTreeMap;
 
 pub(crate) const LEVELS: [&str; 4] = ["low", "medium", "high", "ultra"];
@@ -11,6 +13,8 @@ pub(crate) const HIGH: usize = 2;
 pub(crate) const RATES: [u32; 4] = [0, 30, 60, 120];
 /// how often the water looks at its banks again: a number of the renderer's and no row of the panel
 const EVERY: &str = "water.every";
+/// no row of the panel either, but one of the menu
+pub(crate) const RESOLUTION: &str = "resolution";
 
 /// `at`: by LEVELS, and the least is as far as the governor goes; `step`: how much it takes at a time; `part`: which of the card's times
 /// (`PARTS` of render/src/timer.rs) it is in; `share`: how much of that the way from most to least saves; `seen`: how plainly, against the others; `night`: only then does it cost anything
@@ -46,9 +50,21 @@ impl Lever {
     fn less(&self, level: usize, n: u32) -> f64 { let (a, b) = (self.at[level], self.at[0]); a + (b - a).signum() * (self.step * f64::from(n)).min((b - a).abs()) }
 }
 
+/// how many of the screen's dots are drawn each way
+const FINE: [f64; 6] = [1.0, 0.9, 0.8, 0.7, 0.6, 0.5];
+/// what stands for it in `taken`, after all levers
+const DOTS: usize = LEVERS.len();
+/// rows of dots that are left when it goes first, and when nothing else is left to be taken
+const PLENTY: f64 = 1080.0;
+const ENOUGH: f64 = 720.0;
+/// ms of the card's that are there however few dots are drawn, about
+const ANYWAY: f64 = 3.0;
+/// the last of FINE that leaves so many rows
+fn down_to(rows: u32, least: f64) -> usize { FINE.iter().rposition(|f| f64::from(rows) * f >= least).unwrap_or(0) }
+
 /// what a picture took, ms: from the last one to this, and on the card, by its parts; `traced`: rays draw it, and none of this does
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Took { pub every: f64, pub card: Option<[f32; 5]>, pub night: bool, pub traced: bool }
+pub struct Took { pub every: f64, pub card: Option<[f32; 5]>, pub night: bool, pub traced: bool, /** rows of dots on the screen */ pub rows: u32 }
 
 /// pictures that are looked at together
 const SOME: usize = 45;
@@ -74,6 +90,7 @@ pub(crate) struct Governor {
     how: How, now: f64, busy: Option<f64>,
     /// how long a picture took before anything was taken, for a card that does not tell; and nothing helped then
     before: f64, helpless: bool,
+    rows: u32,
 }
 fn mid(v: &mut [f64]) -> f64 { v.sort_by(f64::total_cmp); v[v.len() / 2] }
 impl Governor {
@@ -82,6 +99,8 @@ impl Governor {
     pub fn tick(&mut self, t: Took, level: usize, rate: u32, free: &dyn Fn(&str) -> bool) {
         if rate == 0 { if !self.taken.is_empty() || self.now > 0.0 { self.reset() } return }
         if t.traced { self.reset(); self.how = How::Rays; return }
+        // (what helped a small window says nothing of a large one)
+        if self.rows != t.rows { self.reset(); self.rows = t.rows }
         // (a map that opens, a window that was away: that is no picture that took long)
         if !(0.0..250.0).contains(&t.every) { self.every.clear(); self.card.clear(); return }
         self.every.push(t.every);
@@ -108,6 +127,15 @@ impl Governor {
         if self.taken.is_empty() { self.before = self.now }
         // (far over it, a little from two; a screen that waits for its turn makes twice as long of any lateness, so the card is asked)
         let far = self.busy.map_or(self.now > budget * 2.5, |b| b > budget * 1.8);
+        let (given, most) = (self.gave(DOTS), down_to(if free(RESOLUTION) { self.rows } else { 0 }, PLENTY));
+        if (given as usize) < most {
+            let given = given as usize;
+            let fits = |i: &usize| self.busy.is_some_and(|b| ANYWAY + (b - ANYWAY).max(0.0) * (FINE[*i] / FINE[given]).powi(2) < budget * 0.85);
+            let to = if self.busy.is_none() { given + 1 } else { (given + 1..=most).find(fits).unwrap_or(most) };
+            self.taken.extend((given..to).map(|_| DOTS));
+            self.how = How::Taking;
+            return
+        }
         for _ in 0..if far { 2 } else { 1 } {
             let worth = |(i, l): (usize, &Lever)| {
                 let left = l.steps(level).saturating_sub(self.gave(i));
@@ -119,6 +147,7 @@ impl Governor {
             };
             match LEVERS.iter().enumerate().filter_map(worth).max_by(|a, b| a.1.total_cmp(&b.1)) {
                 Some((i, _)) => { self.taken.push(i); self.how = How::Taking }
+                None if free(RESOLUTION) && (self.gave(DOTS) as usize) < down_to(self.rows, ENOUGH) => { self.taken.push(DOTS); self.how = How::Taking; return }
                 None => {
                     self.how = How::Spent;
                     // a card that does not tell, and no picture was the shorter for it: that is not what it waits for
@@ -141,6 +170,8 @@ impl Governor {
     pub fn numbers(&self, level: usize) -> BTreeMap<String, f64> {
         LEVERS.iter().enumerate().filter(|(_, l)| l.key != EVERY).map(|(i, l)| (l, l.less(level, self.gave(i)))).filter(|(l, v)| (v - l.at[HIGH]).abs() > 1e-9).map(|(l, v)| (l.key.into(), v)).collect()
     }
+    /// how many of the screen's dots are drawn each way, 1: all
+    pub fn fine(&self) -> f64 { FINE[(self.gave(DOTS) as usize).min(FINE.len() - 1)] }
     /// in one of how many pictures the water looks at its banks again
     pub fn every(&self, level: usize) -> u32 { LEVERS.iter().position(|l| l.key == EVERY).map_or(1, |i| LEVERS[i].less(level, self.gave(i)) as u32) }
     /// what the menu says of it
@@ -148,7 +179,7 @@ impl Governor {
         if rate == 0 { return "Detail is never lowered".into() }
         let took = match self.busy { Some(b) => format!("{:.1} ms per frame, GPU {b:.1} ms", self.now), None => format!("{:.1} ms per frame", self.now) };
         let mut words: Vec<&str> = vec![];
-        for i in &self.taken { if !words.contains(&LEVERS[*i].word) { words.push(LEVERS[*i].word) } }
+        for i in &self.taken { let w = LEVERS.get(*i).map_or(RESOLUTION, |l| l.word); if !words.contains(&w) { words.push(w) } }
         let less = if words.is_empty() { String::new() } else { format!(". Reduced right now: {}", words.join(", ")) };
         match self.how {
             How::Rays => "Has no effect with ray tracing: choose a lower ray tracing quality instead".into(),
@@ -223,6 +254,42 @@ mod tests {
         assert!(!g.taken.is_empty() && g.numbers(HIGH).keys().all(|k| !k.starts_with("march")));
         g.tick(Took { every: 33.0, ..Took::default() }, HIGH, 0, ALL);
         assert!(g.taken.is_empty());
+    }
+    /// a card whose work goes by the dots, but for a part of it
+    fn dots(g: &mut Governor, s: f64, rows: u32, ms: f64, free: &dyn Fn(&str) -> bool) -> f64 {
+        let mut t = 0.0;
+        let mut every = 0.0;
+        while t < s {
+            let card = 2.0 + ms * g.fine().powi(2);
+            every = card.max(16.667);
+            g.tick(Took { every, card: Some([0.5, 1.0, card as f32 - 2.0, 0.0, 0.5]), rows, ..Took::default() }, HIGH, 60, free);
+            t += every / 1000.0
+        }
+        every
+    }
+    #[test]
+    fn a_screen_with_very_many_dots_gives_those_first() {
+        let mut g = Governor::default();
+        assert!(dots(&mut g, 10.0, 2000, 23.0, ALL) < 17.0, "{}", g.now);
+        assert!((0.6..1.0).contains(&g.fine()) && g.numbers(HIGH).is_empty(), "{} {:?}", g.fine(), g.numbers(HIGH));
+        assert!(g.says(60).ends_with("Reduced right now: resolution"), "{}", g.says(60));
+        // and it stays so
+        let n = g.taken.len();
+        dots(&mut g, 60.0, 2000, 23.0, ALL);
+        assert_eq!(g.taken.len(), n);
+        // it comes back when there is room
+        dots(&mut g, 60.0, 2000, 7.0, ALL);
+        assert_eq!(g.fine(), 1.0);
+        // who chose it keeps it, and another window begins anew
+        dots(&mut g, 20.0, 2000, 23.0, &|k| k != RESOLUTION);
+        assert!(g.fine() == 1.0 && !g.taken.is_empty());
+        dots(&mut g, 1.0, 1080, 23.0, ALL);
+        assert!(g.taken.is_empty());
+        // a screen with no more than enough gives them last
+        dots(&mut g, 6.0, 1080, 23.0, ALL);
+        assert!(g.fine() == 1.0 && !g.taken.is_empty());
+        dots(&mut g, 900.0, 1080, 60.0, ALL);
+        assert_eq!((g.fine(), g.how), (0.7, How::Spent));
     }
     #[test]
     fn levels_are_numbers_that_can_be() {

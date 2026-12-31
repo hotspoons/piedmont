@@ -485,7 +485,7 @@ impl Play<'_> {
         let w = &mut self.game.world;
         if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
         let Some(s) = &mut self.screen else { return };
-        self.menu.took(piedmont_view::Took { every: dt * 1000.0, card: s.scene.last(), night: w.night() > 0.1, traced: s.scene.tracer.is_some() });
+        self.menu.took(piedmont_view::Took { every: dt * 1000.0, card: s.scene.last(), night: w.night() > 0.1, traced: s.scene.tracer.is_some(), rows: s.config.height });
         self.menu.dense = s.window.scale_factor() as f32;
         while let Ok(p) = self.stand.1.try_recv() { self.menu.posed(p) }
         if let Some(j) = self.menu.wants() { let _ = self.stand.0.send(j); }

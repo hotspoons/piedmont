@@ -56,7 +56,7 @@ piedmont_tune::knobs! {
     }
 }
 pub struct Scene {
-    pub far: Far, pub sees: Sees,
+    pub far: Far, pub sees: Sees, /** how many of a surface's dots are drawn each way, over 0 to 1; the rest is put between them when it is developed, and what is written over the picture has all of them. (Rays have their own way to draw fewer.) */ pub fine: f32,
     /// Who looks when nobody else is named (`draw`). Whoever draws several may take it for one of them, and then it is not there twice.
     pub first: Option<View>,
     kit: Kit, wire: wgpu::RenderPipeline, shade: Shade, post: Post, ground: wgpu::RenderPipeline, road: wgpu::RenderPipeline, house: wgpu::RenderPipeline, front: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline,
@@ -123,7 +123,7 @@ impl Scene {
             (kit.pipeline(d, "water.wgsl", How { buffers: &of(36, Vertex, &wave), ..how }), kit.pipeline(d, "water.wgsl", How { flags: &["SEA"], ..how }), one, b)
         };
         let mut new = Scene {
-            far: Far::default(), sees: Sees::default(),
+            far: Far::default(), sees: Sees::default(), fine: 1.0,
             ground: kit.pipeline(d, "ground.wgsl", How { own: Some(&own), buffers: &of(28, Vertex, &corner), ..Default::default() }),
             road: kit.pipeline(d, "road.wgsl", How { buffers: &of(56, Vertex, &way), bias: 4, ..Default::default() }),
             house: kit.pipeline(d, "house.wgsl", How { own: Some(&many), buffers: &of(64, Vertex, &house), ..Default::default() }),
@@ -385,8 +385,8 @@ impl Scene {
     }
     /// What one of several sees, on its part of the surface. `fresh`: it is the first on this surface, and what lay on it is wiped; the others are laid beside it. Each is a submit of its own, so what they share may be written anew for every one.
     pub fn draw_in(&mut self, g: &Gpu, v: &mut View, s: &Shot, view: &wgpu::TextureView, pane: Pane, fresh: bool) {
-        let (d, size) = (&g.device, pane.size);
-        if size.contains(&0) { return }
+        let (d, size) = (&g.device, fewer(pane.size, self.fine));
+        if pane.size.contains(&0) { return }
         self.sit(g);
         self.chart.pane(g, pane.origin);
         if std::mem::take(&mut self.covered) || self.chart.whole() { return self.only_chart(g, v, s, view, pane, fresh) }
@@ -416,7 +416,8 @@ impl Scene {
             g.queue.write_buffer(&self.water.3, 0, bytes(&b))
         }
         let due = v.shade.aim(&g.queue, &s.eye, s.sky.light.lamp, self.shade.turn);
-        sized(g, &self.kit, &self.clouds, v, size);
+        // (they are kept from picture to picture, so they stay as large when fewer dots are drawn)
+        sized(g, &self.kit, &self.clouds, v, pane.size);
         let marks = v.timer.as_mut().and_then(Timer::begin);
         let mark = |a: Option<u32>, b: Option<u32>| marks.as_ref().map(|query_set| wgpu::RenderPassTimestampWrites { query_set, beginning_of_pass_write_index: a, end_of_pass_write_index: b });
         let (mut first, mut shaded) = (1, false);
@@ -425,7 +426,7 @@ impl Scene {
         for i in 0..if s.still && s.clouds.is_some() { 17 } else { 1 } {
             let seen = self.clouds.tick(g, &mut v.clouds, s.clouds, &s.eye, s.seconds);
             self.kit.turf = { let g = &self.meadow.sward; [g.ground, g.relief, g.sway].map(|v| v as f32) };
-            sight = self.kit.tell(&g.queue, &mut v.reads, &s.eye, s.sky, v.shade.now, seen, &s.weather, (s.swell, s.sea), pane, s.seconds);
+            sight = self.kit.tell(&g.queue, &mut v.reads, &s.eye, s.sky, v.shade.now, seen, &s.weather, (s.swell, s.sea), (size, pane), s.seconds);
             if i < 16 { let begins = first == 1 && s.clouds.is_some() && v.clouds.on(); if begins { first = 0 } self.clouds.draw(g, &v.reads.plain, &mut v.clouds, &s.eye, sight, if begins { mark(Some(0), None) } else { None }) }
         }
         // (under a hill all of it would be drawn, and none seen)
@@ -632,6 +633,8 @@ impl Scene {
         let _ = g.device.poll(wgpu::PollType::Poll);
     }
 }
+/// a picture with a part of the dots each way
+fn fewer(size: [u32; 2], fine: f32) -> [u32; 2] { if fine >= 1.0 { size } else { size.map(|v| ((v as f32 * fine.max(0.25)).round() as u32).max(1)) } }
 fn named(d: &wgpu::Device, layout: &wgpu::BindGroupLayout, letters: &wgpu::TextureView, logos: &wgpu::TextureView) -> wgpu::BindGroup {
     let view = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
     d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("names"), layout, entries: &[view(0, letters), view(1, logos)] })

@@ -77,7 +77,7 @@ impl Scene {
         for i in 0..if s.still && s.clouds.is_some() { 17 } else { 1 } {
             let seen = self.clouds.tick(g, &mut v.clouds, s.clouds, &s.eye, s.seconds);
             self.kit.turf = { let g = &self.meadow.sward; [g.ground, g.relief, g.sway].map(|v| v as f32) };
-            let sight = self.kit.tell(&g.queue, &mut v.reads, &s.eye, s.sky, v.shade.now, seen, &s.weather, (s.swell, s.sea), pane, s.seconds);
+            let sight = self.kit.tell(&g.queue, &mut v.reads, &s.eye, s.sky, v.shade.now, seen, &s.weather, (s.swell, s.sea), (size, pane), s.seconds);
             if i < 16 { self.clouds.draw(g, &v.reads.plain, &mut v.clouds, &s.eye, sight, None) }
         }
         // (whoever draws the next one without rays has it as ever)

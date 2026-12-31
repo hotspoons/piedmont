@@ -182,7 +182,7 @@ impl Page {
     /// what was moved in the tuning panel is so, for the next picture
     fn turn(&mut self, dt: Option<f64>) {
         let (sun, scene, w, ears) = (&mut self.sun, &mut self.scene, &mut self.game.world, &mut self.ears);
-        if let Some(dt) = dt { self.menu.took(piedmont_view::Took { every: dt * 1000.0, card: scene.last(), night: w.night() > 0.1, traced: false }) }
+        if let Some(dt) = dt { self.menu.took(piedmont_view::Took { every: dt * 1000.0, card: scene.last(), night: w.night() > 0.1, traced: false, rows: self.config.height }) }
         if self.menu.turned != *w.turned() { self.menu.turned = w.turned().clone() }
         self.menu.turn(&mut |f| { piedmont_view::owners(sun, scene, w, f); ears.tuned(f) })
     }

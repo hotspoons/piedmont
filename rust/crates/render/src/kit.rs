@@ -114,16 +114,15 @@ impl Kit {
             fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(&fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: h.flat.unwrap_or(HDR), blend: if h.adds { Some(ADDS) } else { h.blend.then_some(wgpu::BlendState::ALPHA_BLENDING) }, write_mask: wgpu::ColorWrites::ALL })] }),
         })
     }
-    /// what the shaders are told of this picture; gives back what is seen in it
-    pub fn tell(&self, q: &wgpu::Queue, r: &mut Reads, cam: &Eye, sky: &Sky, shade: Sights, clouds: Seen, weather: &Weather, (swell, sea): (&Swell, Option<[f32; 2]>), pane: Pane, seconds: f64) -> [f32; 16] {
-        let size = pane.size;
+    /// what the shaders are told of this picture, which is `size` large and laid on the pane; gives back what is seen in it
+    pub fn tell(&self, q: &wgpu::Queue, r: &mut Reads, cam: &Eye, sky: &Sky, shade: Sights, clouds: Seen, weather: &Weather, (swell, sea): (&Swell, Option<[f32; 2]>), (size, pane): ([u32; 2], Pane), seconds: f64) -> [f32; 16] {
         let (clip, [x, y, z]) = crate::scene::clip(cam, size);
         let t = (cam.fov.to_radians() / 2.0).tan();
         let v = |a: [f64; 3], k: f64, w: f64| [(a[0] * k) as f32, (a[1] * k) as f32, (a[2] * k) as f32, w as f32];
         let (w, h) = (size[0] as f32, size[1] as f32);
         let mut light = sky.light;
         light.film[3] *= self.opened;
-        let f = Frame { clip, right: v(x, t * f64::from(w / h), 0.0), up: v(y, t, 0.0), ahead: v(z, -1.0, 0.0), eye: v(cam.eye, 1.0, seconds % 3600.0), size: [w, h, 1.0 / w, 1.0 / h], light, shade, clouds, lies: weather.lies, wet: [weather.wet[0], weather.wet[1], weather.kept, self.close], worn: [self.worn.shows as f32, self.turf[0], self.turf[1], self.turf[2]], breeze: swell.breeze, tide: [sea.map_or(-1e9, |s| s[0]), weather.rain, swell.lean(), swell.fetch], shore: swell.shore.as_ref().filter(|s| s.stamp > 0).map_or([0.0; 4], |s| [s.corner[0] - s.step / 2.0, s.corner[1] - s.step / 2.0, 1.0 / (s.step * s.side as f32), 1.0]), band: swell.band, row: swell.row, pane: [pane.origin[0] as f32, pane.origin[1] as f32, 1.0 / w, 1.0 / h] };
+        let f = Frame { clip, right: v(x, t * f64::from(w / h), 0.0), up: v(y, t, 0.0), ahead: v(z, -1.0, 0.0), eye: v(cam.eye, 1.0, seconds % 3600.0), size: [w, h, 1.0 / w, 1.0 / h], light, shade, clouds, lies: weather.lies, wet: [weather.wet[0], weather.wet[1], weather.kept, self.close], worn: [self.worn.shows as f32, self.turf[0], self.turf[1], self.turf[2]], breeze: swell.breeze, tide: [sea.map_or(-1e9, |s| s[0]), weather.rain, swell.lean(), swell.fetch], shore: swell.shore.as_ref().filter(|s| s.stamp > 0).map_or([0.0; 4], |s| [s.corner[0] - s.step / 2.0, s.corner[1] - s.step / 2.0, 1.0 / (s.step * s.side as f32), 1.0]), band: swell.band, row: swell.row, pane: [pane.origin[0] as f32, pane.origin[1] as f32, 1.0 / pane.size[0] as f32, 1.0 / pane.size[1] as f32] };
         q.write_buffer(&self.frame, 0, bytes(&[f]));
         if r.stamp != sky.stamp && sky.table.len() == (SKY[0] * SKY[1] * 3) as usize {
             r.stamp = sky.stamp;
