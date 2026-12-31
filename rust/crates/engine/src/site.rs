@@ -236,7 +236,7 @@ pub struct Site {
     pub streets: bool,
     water: Waters, /** the waves on it, how far the wind has come over the sea, and when it is, s */ pub waves: crate::waves::Waves, pub lee: Reach, pub now: f64,
     /// the same as it is drawn, but on a large map (`laid`); and whether the sea can be seen from here
-    pub wet: Arc<Wet>, pub sea: bool, sea_at: Option<[f64; 2]>,
+    pub wet: Arc<Wet>, pub sea: bool, sea_at: Option<([f64; 2], f64)>, /** how much higher than the map has it the sea is to stand */ pub tide: Tide,
     /// `place`: how many degrees east and north the map's middle is
     pub name: String, pub bbox: [f64; 4], pub place: [f64; 2], pub plan: Arc<Plan>,
     /// how nature looks here
@@ -308,6 +308,12 @@ const PUT: f64 = 2000.0;
 
 /// m over its level: how high the sea is drawn, for a survey lays it flat at about the tide it was flown at; and how little of it still is its shore
 pub const SEA: f64 = 0.35;
+piedmont_tune::knobs! {
+    /// how high the sea stands against where the map has it; at 0 nothing here is any other than the map says
+    pub struct Tide "sea", "Sea" in "day" {
+        rise: "Sea level", "m", [-20.0, 300.0, 0.5], 0.0, "0 is the map's own water. Above it the sea rises that far and floods the land; below it, the sea falls.";
+    }
+}
 const SHORE: f64 = 0.1;
 /// how far round a place is looked for the sea, and a little, m
 pub const SEEN: f64 = 1700.0;
@@ -353,7 +359,7 @@ impl Site {
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(base.water.clone());
         let plan = Arc::new(Plan::of(vec![base]));
-        Ok(Site { regions, waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), mark: list::mark(&text), listed: Listed::default(), surveyor: None, streets: true, text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], looks: vec![Look::default()], then: 0.0, refused: 0, thrown: 0, waits: false, seen: vec![], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, wide: None, reach: FAR, wanted: vec![], entries })
+        Ok(Site { regions, waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, tide: Tide::default(), name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), mark: list::mark(&text), listed: Listed::default(), surveyor: None, streets: true, text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], looks: vec![Look::default()], then: 0.0, refused: 0, thrown: 0, waits: false, seen: vec![], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, wide: None, reach: FAR, wanted: vec![], entries })
     }
     /// Is a piece that failed asked for once more? Not at once: a network that is gone for a moment is not back in a millisecond.
     fn again(&mut self, p: Piece) -> bool {
@@ -834,9 +840,11 @@ impl Site {
     pub fn under(&self, x: f64, z: f64, from: f64) -> Option<f64> { if self.decks.mouths.is_empty() { None } else { self.decks.below(x, z, from, self.ground(x, z)?) } }
     /// What is underfoot for whoever is that high: the highest deck that is not above them, or else the ground.
     pub fn level(&self, x: f64, z: f64, from: f64) -> Option<f64> { if let Some(y) = self.under(x, z, from) { return Some(y) } let (a, b) = (self.ground(x, z), self.decks.under(x, z, from)); match (a, b) { (Some(a), Some(b)) => Some(a.max(b)), (a, b) => a.or(b) } }
+    /// how high the sea is at rest there
+    pub fn shore(&self, x: f64, z: f64) -> f64 { fall(x, z) + SEA + self.tide.rise }
     pub fn water(&self, x: f64, z: f64) -> Option<crate::modes::Water> {
         let lake = self.water.at(x, -z);
-        let top = fall(x, z) + SEA;
+        let top = self.shore(x, z);
         // (a tidal river lies in the map as low as it was on the day of the survey: where the sea is over it, it is the sea)
         lake.filter(|w| !self.sea || w.y > top).or_else(|| {
             if !self.sea { return None }
@@ -846,19 +854,19 @@ impl Site {
         })
     }
     /// the way the sea or a tidal river carries what floats there, m/s east and south (`Reach::current`: a guess)
-    pub fn drift(&self, x: f64, z: f64) -> [f64; 2] { if self.sea && self.water(x, z).is_some_and(|w| w.y == fall(x, z) + SEA) { self.lee.current(x, z) } else { [0.0; 2] } }
+    pub fn drift(&self, x: f64, z: f64) -> [f64; 2] { if self.sea && self.water(x, z).is_some_and(|w| w.y == self.shore(x, z)) { self.lee.current(x, z) } else { [0.0; 2] } }
     /// Is it a marsh there, and the sea not over it?
     pub fn mire(&self, x: f64, z: f64) -> bool { self.water.mire(x, -z) && self.water(x, z).is_none() }
     /// how far the wind has blown over the water at a place, m; none: it runs, or there is none
     pub fn fetch(&self, x: f64, z: f64) -> Option<f64> {
-        let top = fall(x, z) + SEA;
+        let top = self.shore(x, z);
         match self.water.wide(x, -z) { Some((y, f)) if !self.sea || y > top => Some(f), Some(_) => Some(self.lee.at(x, z)[0]), None => (self.sea && self.water(x, z).is_some_and(|w| w.y == top)).then(|| self.lee.at(x, z)[0]) }
     }
     /// looks a little farther over the sea; `all`: as far as it goes
     pub fn reach_out(&mut self, eye: [f64; 2], all: bool) {
         if !self.sea { return }
         let mut r = std::mem::take(&mut self.lee);
-        r.tick(eye, self.waves.way, self.tiles.len(), all, |x, z| self.ground(x, z).map(|g| g < fall(x, z) + SEA - SHORE).or_else(|| self.nothing(x, z).then_some(true)));
+        r.tick(eye, self.waves.way, self.tiles.len(), all, |x, z| self.ground(x, z).map(|g| g < self.shore(x, z) - SHORE).or_else(|| self.nothing(x, z).then_some(true)));
         self.lee = r;
     }
     /// how much higher than at rest the water stands there now: the waves that are drawn
@@ -878,9 +886,11 @@ impl Site {
     }
     /// Is there sea near here? Ground under its line within a mile, at three places at least: one pit is not a coast (world/water.ts seaVisible, but all round).
     fn look_for_sea(&mut self, x: f64, z: f64) {
-        if self.sea_at.is_some_and(|a| (a[0] - x).long(a[1] - z) < 25.0) { return }
-        self.sea_at = Some([x, z]);
-        let wet = |r: f64, n: usize| (0..n).filter(|k| { let a = *k as f64 / n as f64 * std::f64::consts::TAU; let p = [x + a.cos() * r, z + a.sin() * r]; self.ground(p[0], p[1]).is_some_and(|g| g < fall(p[0], p[1]) + SEA - SHORE) }).count();
+        let rise = self.tide.rise;
+        if self.sea_at.is_some_and(|a| a.1 != rise) { self.lee = Reach::default(); self.sea_at = None }
+        if self.sea_at.is_some_and(|(a, _)| (a[0] - x).long(a[1] - z) < 25.0) { return }
+        self.sea_at = Some(([x, z], rise));
+        let wet = |r: f64, n: usize| (0..n).filter(|k| { let a = *k as f64 / n as f64 * std::f64::consts::TAU; let p = [x + a.cos() * r, z + a.sin() * r]; self.ground(p[0], p[1]).is_some_and(|g| g < self.shore(p[0], p[1]) - SHORE) }).count();
         self.sea = wet(0.0, 1) + wet(400.0, 8) + wet(800.0, 12) + wet(SEEN - 100.0, 16) >= 3;
     }
 }

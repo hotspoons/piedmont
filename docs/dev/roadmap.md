@@ -63,3 +63,22 @@ The rule: a game is TypeScript and its level files. What it needs from the engin
 First what several of them share: the look by class with the coarser shapes; the camera and scenes; races with legs, forks and a countdown. Then the parachute. The first game to be built is the air race, because nearly everything it needs is there, and it tests the API; then Radrun, Stuntin', and the relay.
 
 The look by class goes in after the change to rays for some of the light only and the upscaler, because all of them work on the same buffers.
+
+## Open to games, all of it
+
+The rule, from the owner (2026-12-31): the core is Rust, and TypeScript can hook into, change or replace every part of it, what is drawn included. A part that a game cannot reach is not finished.
+
+1. **The hooks there are, for TypeScript.** `traffic.decide`, `vehicle.step`, `physics.step` and `camera.place` take only WebAssembly today.
+2. **Races, stunts and traffic from a game**: made, changed and steered while it runs, with what is won in them.
+3. **Own models, rigs and animations**, by the makers ([makers.md](makers.md)).
+4. **What is drawn**: fog, clouds, light and water by hooks first, then shaders of a game's own.
+
+This comes before the editor moves, for the editor is to need no more than a game has.
+
+## Out of siomporas-arcade
+
+In this order: the editor moves onto the Rust engine; what the games need from `vendor/arcade` comes into this repository, and the game API and the games leave `apps/game`; the TypeScript engine and the submodule are deleted. Later the imports turn round, and siomporas-arcade takes from Piedmont.
+
+## Spark
+
+[Spark](https://github.com/hotspoons/spark) is a file format of its own for simple animations on a plane in space, with an editor. A player for it in Rust is written in its own repository: it opens a file, runs its timeline and draws with wgpu or into an image, without a browser. Bindings for C and Python and a build for WebAssembly come with it. Piedmont then shows such files on billboards, screens and menus and between scenes, and a game can start them.

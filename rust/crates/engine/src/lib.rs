@@ -210,6 +210,7 @@ impl World {
     pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) {
         f(&mut self.weather.falling); f(&mut self.weather.clouds); f(&mut self.camera.chase); f(&mut self.camera.felt.knobs); f(&mut self.flying); f(&mut self.people); f(&mut self.arms); f(&mut self.flights.numbers); f(&mut self.solid.wreck.numbers); f(&mut self.standing); f(&mut self.physics); f(&mut self.stunting); f(&mut self.fists.rules);
         if let Some(t) = &mut self.traffic { f(&mut t.driving) }
+        if let Some(s) = &mut self.site { f(&mut s.tide) }
         if let (Some(car), Some(def)) = (&mut self.car, &self.car_def) { f(&mut handling::Handling { car, physics: &mut self.physics, own: &def.profile }) }
     }
     /// how high whoever looks is over the ground, m
