@@ -576,7 +576,7 @@ fn by_rule(w: &mut World) {
         let all = all.into_iter().filter(|f| { let n = had.entry((square(f.at), f.lies)).or_insert(0); *n += 1; *n <= most[usize::from(!f.lies)] });
         if w.get::<Stunts>().is_none() { w.put(Stunts::default()) }
         let s = w.get_mut::<Stunts>().unwrap();
-        let new: Vec<_> = all.filter(|f| s.list.iter().all(|o| o.id != f.id)).collect();
+        let new: Vec<_> = { let had: std::collections::HashSet<&str> = s.list.iter().map(|o| o.id.as_str()).collect(); all.filter(|f| !had.contains(f.id.as_str())).collect() };
         r.held = new.iter().filter(|f| near(f.at)).map(|f| (f.id.clone(), f.at)).collect();
         s.list.extend(new);
         (r.whole, r.found, r.asked) = (true, vec![], BTreeMap::new());
@@ -761,6 +761,7 @@ fn along(line: &[V], s: f64) -> Option<(V, [f64; 2])> {
 /// Stands up what somebody has come near to, one for a picture.
 pub(crate) fn build(w: &mut World, _: f64) {
     by_rule(w);
+    // (a map may have a thousand of them: how near one is, is asked before anything that goes through them all)
     // one that was stood up on coarse ground is set right once the ground is as it is close by
     let fine = |w: &World, f: &Fixture| w.site.as_ref().is_none_or(|s| s.fine(f.at[0], -f.at[1]));
     if let Some(i) = w.get::<Stunts>().and_then(|s| s.up.iter().position(|u| !u.fine && s.list.iter().any(|f| f.id == u.id && fine(w, f)))) { let u = w.get_mut::<Stunts>().unwrap().up.remove(i); w.physics.remove(u.body) }
@@ -771,7 +772,7 @@ pub(crate) fn build(w: &mut World, _: f64) {
         let ground = |x: f64, y: f64| w.ground(x, -y).unwrap_or_else(|| { gap.set(w.site.is_some()); 0.0 });
         let road = |d: f64, chain: usize| { let (p, way) = along(s.roads.get(chain).or(s.roads.first())?, d)?; Some(Pose { at: [p[0], p[1], ground(p[0], p[1])], way: [way[0], way[1], 0.0], up: [0.0, 0.0, 1.0] }) };
         let held = |id: &str| w.get::<Ruled>().is_some_and(|r| r.held.iter().any(|h| h.0 == id));
-        s.list.iter().enumerate().filter(|(i, f)| !held(&f.id) && s.up.iter().all(|u| u.id != f.id) && !s.list[..*i].iter().any(|o| o.id == f.id) && (f.at[0] - at[0]).hypot(-f.at[1] - at[2]) < NEAR).find_map(|(i, f)| { gap.set(false); f.base(&ground); if gap.get() { return None } let c = connect(f, &s.list, &road, Some(&ground)); (!gap.get()).then_some((i, c)) })
+        s.list.iter().enumerate().filter(|(i, f)| (f.at[0] - at[0]).hypot(-f.at[1] - at[2]) < NEAR && !held(&f.id) && s.up.iter().all(|u| u.id != f.id) && !s.list[..*i].iter().any(|o| o.id == f.id)).find_map(|(i, f)| { gap.set(false); f.base(&ground); if gap.get() { return None } let c = connect(f, &s.list, &road, Some(&ground)); (!gap.get()).then_some((i, c)) })
     };
     let Some((which, c)) = made else { return };
     let mut bad: Vec<String> = c.problems.iter().map(|p| format!("stunt {}: {p}", s.list[which].id)).collect();
