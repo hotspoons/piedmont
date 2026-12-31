@@ -104,14 +104,14 @@ impl Heaps {
         self.all.push(h);
         true
     }
-    /// once a picture
-    pub fn step(&mut self, dt: f64) {
+    /// once a picture; they fall at `g` m/s²
+    pub fn step(&mut self, dt: f64, g: f64) {
         self.wait -= dt;
         let Heaps { all, unheard, .. } = self;
         for h in all.iter_mut() {
             h.age += dt;
             if h.at[1] <= h.floor { continue }
-            h.vy -= crate::modes::G * dt;
+            h.vy -= g * dt;
             h.at[1] += h.vy * dt;
             if h.at[1] <= h.floor { h.at[1] = h.floor; if unheard.len() < 50 { unheard.push((Heard::Heap, h.at)) } }
         }
@@ -232,13 +232,13 @@ mod tests {
         let one = |x: f64| Heap::new([x, 1.0, 0.0], 0.0, 0.1, 0.0, false);
         let mut h = Heaps::default();
         assert!(h.drop(one(0.0)) && !h.drop(one(0.0)));
-        for _ in 0..60 { h.step(F) }
+        for _ in 0..60 { h.step(F, 9.81) }
         assert_eq!((h.all[0].at[1], h.unheard.len()), (0.0, 1));
-        h.step(LIES - 4.0);
+        h.step(LIES - 4.0, 9.81);
         assert!(h.all[0].left() < 1.0);
-        h.step(4.0);
+        h.step(4.0, 9.81);
         assert!(h.all.is_empty());
-        for i in 0..HEAPS + 5 { h.drop(one(i as f64)); h.step(AGAIN) }
+        for i in 0..HEAPS + 5 { h.drop(one(i as f64)); h.step(AGAIN, 9.81) }
         assert_eq!((h.all.len(), h.all[0].at[0]), (HEAPS, 5.0));
     }
 }

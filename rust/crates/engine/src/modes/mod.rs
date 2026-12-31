@@ -12,6 +12,8 @@ use piedmont_core::jsmath::{atan, atan2, cos, exp, hypot, pow, sin, tan};
 use row::{Body, Leg, Motion, Row, Wheel};
 
 pub const G: f64 = 9.81;
+/// m/s² a lean or a turn is still worked out by where there is next to none
+const LEAST: f64 = 0.5;
 /// what the player asks for, whatever the device: every axis is -1 to 1
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Intent {
@@ -42,6 +44,8 @@ pub trait Around {
     fn water(&self, _x: f64, _z: f64) -> Option<Water> { None }
     /// m the waves stand over that; none where nobody draws waves
     fn wave(&self, _x: f64, _z: f64) -> Option<f64> { None }
+    /// m/s² everything falls with: `G`, unless somebody has turned it
+    fn gravity(&self) -> f64 { G }
 }
 /// Where an animal has its mouth: `k` of the way, 0 to 1, to `y` m above its feet and `yaw` rad to the right; `chew`: -1 to 1
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -125,12 +129,12 @@ fn stand(s: &mut State, body: &Body, w: &dyn Around, dt: f64, was: V) -> f64 {
         return wet
     }
     if s.grounded {
-        let fall = s.climb * dt - 0.5 * G * dt * dt;
+        let fall = s.climb * dt - 0.5 * w.gravity() * dt * dt;
         if rise >= fall - 0.12f64.max(body.step * 0.6) - run * 0.7 && s.vel[1] <= 0.01 { s.at[1] = y; return wet }
         s.grounded = false;
         s.vel[1] = s.vel[1].max(s.climb.min(8.0));
     }
-    s.vel[1] -= G * dt;
+    s.vel[1] -= w.gravity() * dt;
     s.at[1] = was[1] + s.vel[1] * dt;
     if s.at[1] <= y {
         s.bump = s.bump.max(if s.vel[1] < -7.0 { -s.vel[1] - 7.0 } else { 0.0 });
@@ -216,7 +220,7 @@ fn wheels(m: &Wheel, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn Ar
             if v > 0.3 { v = toward(v, 0.0, -c.fwd * m.brake * (0.55 + 0.45 * hold) * dt) }
             else { v = toward(v, -m.reverse, REVERSE.max(m.accel * hold) * dt) }
         }
-        let pull = -G * sin(s.pitch);
+        let pull = -w.gravity() * sin(s.pitch);
         let drag = m.roll * (1.0 + soft * 3.0) + 0.0016 * v * v + if v > top { 1.5 } else { 0.0 };
         if v.abs() < 0.4 && c.fwd == 0.0 && pull.abs() < 1.6 { v = toward(v, 0.0, 2.0 * dt) } else { v = toward(v + pull * dt, 0.0, drag * dt) }
     }
@@ -251,7 +255,8 @@ fn wheels(m: &Wheel, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn Ar
         s.climb = sin(s.pitch) * v;
     } else if s.grounded { s.pitch += (0.0 - s.pitch) * ease(6.0, dt) }
     else { s.pitch += (clamp(atan2(s.vel[1], 4f64.max(v.abs())), -0.5, 0.5) - s.pitch) * ease(2.0, dt) }
-    let lean = if m.lean > 0.0 { atan((v * rate) / G) * m.lean } else { ((v * rate) / G) * m.lean };
+    let g = w.gravity().max(LEAST);
+    let lean = if m.lean > 0.0 { atan((v * rate) / g) * m.lean } else { ((v * rate) / g) * m.lean };
     s.roll += (clamp(lean, -0.95, 0.95) - s.roll) * ease(7.0, dt);
     s.speed = sin(s.yaw) * s.vel[0] - cos(s.yaw) * s.vel[2];
     s.slide = across;

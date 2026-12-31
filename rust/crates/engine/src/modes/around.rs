@@ -34,6 +34,7 @@ impl PhysicsAround<'_> {
     }
 }
 impl Around for PhysicsAround<'_> {
+    fn gravity(&self) -> f64 { self.physics.falls() }
     fn support(&self, x: f64, z: f64, y: f64) -> Option<f64> {
         let land = self.land.height(x, z);
         // not solid: a ray that starts inside a building looks for the floor and not for the building

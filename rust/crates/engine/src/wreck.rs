@@ -214,7 +214,7 @@ impl World {
         let World { solid, physics, .. } = self;
         let Wreck { all: w, unheard, .. } = &mut solid.wreck;
         for f in w.iter_mut().filter(|f| f.post.tree > 0.0 && (f.spin != 0.0 || f.lean < f.end)) {
-            f.spin += 1.5 * crate::physics::GRAVITY / f.post.tree * f.lean.max(0.02).sin() * dt;
+            f.spin += 1.5 * physics.falls() / f.post.tree * f.lean.max(0.02).sin() * dt;
             f.lean += f.spin * dt;
             if f.lean >= f.end {
                 if f.spin > 0.3 && unheard.len() < TOLD { let l = f.post.tree * 0.5; unheard.push(Broke { made: Made::Wood, at: [f.post.at[0] + f.way[0] * l, f.post.y, f.post.at[1] + f.way[1] * l], hold: f.post.hold, lands: true }) }

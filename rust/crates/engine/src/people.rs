@@ -273,7 +273,7 @@ impl World {
                     p.body.vel = v;
                     p.speed = 0.0;
                     let floor = if p.body.up > 0.0 { foot(p.at).unwrap_or(y) - y } else { 0.0 };
-                    p.body.fall(dt, floor);
+                    p.body.fall(dt, physics.falls(), floor);
                 }
                 (p.s, p.waits, p.lost) = (nearest(&p.way, p.at), 0.0, 0.0);
                 return true

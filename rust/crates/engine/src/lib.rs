@@ -463,7 +463,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
 
     r.add("net.catch", 40, Rate::Frame, |w, dt| w.catch(dt))?;
     r.add("arms.fire", 45, Rate::Frame, |w, dt| if !w.paused { w.fade(dt); w.triggers(dt); w.arm_out(dt) })?;
-    r.add("heaps.fall", 48, Rate::Frame, |w, dt| if !w.paused { w.heaps.step(dt) })?;
+    r.add("heaps.fall", 48, Rate::Frame, |w, dt| if !w.paused { w.heaps.step(dt, w.physics.falls()) })?;
     r.add("people.walk", 50, Rate::Frame, |w, dt| if !w.paused { w.stroll(dt) })?;
     r.add("camera.place", 100, Rate::Frame, |w, dt| {
         if w.camera.taken { return }

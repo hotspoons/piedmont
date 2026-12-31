@@ -62,8 +62,8 @@ impl Tuned for Handling<'_> {
 impl Tuned for Physics {
     fn id(&self) -> &'static str { "physics" }
     fn title(&self) -> &'static str { "Physics" }
-    fn rows(&self) -> &'static [Row] { const { &[Row { base: 9.81, ..row("gravity", "Gravity", "m/s²", [0.0, 30.0, 0.01], "How hard loose things fall: cars, crates and people.") }] } }
-    fn get(&self, key: &str) -> Option<f64> { (key == "gravity").then_some(-self.gravity[1]) }
+    fn rows(&self) -> &'static [Row] { const { &[Row { base: 9.81, ..row("gravity", "Gravity", "m/s²", [0.0, 30.0, 0.01], "How hard everything falls: cars, crates, people and whatever they ride, sail or fly.") }] } }
+    fn get(&self, key: &str) -> Option<f64> { (key == "gravity").then_some(self.falls()) }
     fn set(&mut self, key: &str, v: f64) { if key == "gravity" { self.gravity[1] = -v } }
 }
 

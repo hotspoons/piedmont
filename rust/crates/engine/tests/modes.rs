@@ -102,3 +102,37 @@ fn a_marsh_is_slow_to_cross() {
     let (marsh, lawn) = (far(true), far(false));
     assert!(lawn > 5.0 && (0.5..0.6).contains(&(marsh / lawn)), "{marsh} {lawn}");
 }
+/// The gravity of the tuning panel is everybody's: a jump, a bicycle off an edge, a boat off a wave and a wing without
+/// its engine fall by it, as a car does, and a helicopter holds itself up against it for as long as it can.
+#[test]
+fn everything_falls_as_hard_as_the_panel_says() {
+    let lib = Library::default();
+    let fall = |id: &str, g: f64| {
+        let (mut p, row) = (Physics::default(), lib.row(id).unwrap());
+        p.gravity[1] = -g;
+        let mut s = State::new([0.0, 60.0, 0.0], 0.0);
+        s.grounded = false;
+        let around = PhysicsAround { physics: &p, land: &River, skip: [None; 2] };
+        for _ in 0..60 { step(&row, &mut s, &Intent::default(), 1.0 / 60.0, &around, false) }
+        60.0 - s.at[1]
+    };
+    for id in ["walk", "bicycle", "horse", "motorboat", "jet"] {
+        let [none, moon, earth, heavy] = [0.0, 1.62, 9.81, 25.0].map(|g| fall(id, g));
+        println!("{id}: in a second {none:.2} m, on the moon {moon:.2}, here {earth:.2}, at 25 m/s² {heavy:.2}");
+        assert!(none.abs() < 0.3 && moon > none + 0.3 && earth > moon * 3.0 && heavy > earth * 1.6, "{id}: {none} {moon} {earth} {heavy}");
+    }
+    let [earth, heavy] = [9.81, 30.0].map(|g| fall("helicopter", g));
+    println!("helicopter: {earth:.2} m, at 30 m/s² {heavy:.2}");
+    assert!(earth < 0.5 && heavy > earth + 1.0, "helicopter: {earth} {heavy}");
+    let jump = |g: f64| {
+        let (mut p, row) = (Physics::default(), lib.row("walk").unwrap());
+        p.gravity[1] = -g;
+        let (mut s, mut high) = (State::new([0.0; 3], 0.0), 0f64);
+        s.grounded = true;
+        for i in 0..240 { step(&row, &mut s, &Intent { jump: i == 0, ..Intent::default() }, 1.0 / 60.0, &PhysicsAround { physics: &p, land: &Marsh(false), skip: [None; 2] }, i == 0); high = high.max(s.at[1]) }
+        high
+    };
+    let (moon, earth) = (jump(1.62), jump(9.81));
+    println!("a jump: {earth:.2} m, on the moon {moon:.2}");
+    assert!(moon > earth * 4.0, "{earth} {moon}");
+}

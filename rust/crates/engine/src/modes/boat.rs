@@ -1,5 +1,5 @@
 //! What floats: `modes/boat.ts`. Three places along the hull, bow, middle and stern, meet piers and touch the bottom.
-use super::{clamp, ease, row::{Boat, Body}, travel, water_over, wrap, Around, Hit, Intent, State, Water, G};
+use super::{clamp, ease, row::{Boat, Body}, travel, water_over, wrap, Around, Hit, Intent, State, Water, LEAST};
 use crate::car::V;
 use piedmont_core::jsmath::{atan, atan2, cos, exp, hypot, pow, sign, sin, tanh};
 use std::f64::consts::PI;
@@ -19,6 +19,7 @@ impl Around for Hull<'_> {
     fn support(&self, x: f64, z: f64, y: f64) -> Option<f64> { self.w.support(x, z, y) }
     fn soft(&self, x: f64, z: f64) -> f64 { self.w.soft(x, z) }
     fn water(&self, x: f64, z: f64) -> Option<Water> { self.w.water(x, z) }
+    fn gravity(&self) -> f64 { self.w.gravity() }
     fn sweep(&self, at: V, d: V, body: &Body, lift: f64) -> Option<Hit> {
         let mut first: Option<Hit> = None;
         for o in [self.end, 0.0, -self.end] {
@@ -157,14 +158,14 @@ pub fn step(m: &Boat, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn A
         let lies = up + m.lift * planing;
         let level = y + lies + dry(m, lies, s.pitch, s.roll);
         if (level - s.at[1]).abs() > 1.5 && s.grounded { s.at[1] = level; s.vel[1] = 0.0 }
-        s.vel[1] += clamp((level - s.at[1]) * 70.0 - s.vel[1] * 9.0, -G, 50.0) * dt;
+        s.vel[1] += clamp((level - s.at[1]) * 70.0 - s.vel[1] * 9.0, -w.gravity(), 50.0) * dt;
         s.at[1] += s.vel[1] * dt;
         s.grounded = s.at[1] < level + 0.22;
         let hump = m.bow * (if fast < 1.0 { fast * fast } else { 0.35 + 0.65 / (1.0 + (fast - 1.0) * 2.2) }) * sign(s.speed) * if s.speed > 0.0 { 1.0 } else { 0.3 };
         let push = m.bow * 0.35 * ask * (if paddled { 0.3 * pulse } else { 1.0 }) * clamp(1.4 - fast, 0.0, 1.0);
         let pitch = if s.grounded { hump + push + tilt * (1.0 - 0.45 * planing) } else { clamp(atan2(s.vel[1], 6f64.max(s.speed)), -0.3, 0.3) + hump * 0.5 };
         s.pitch += (pitch - s.pitch) * ease(if s.grounded { 7.0 } else { 2.5 }, dt);
-        let lean = atan((s.speed * rate) / G) * m.lean;
+        let lean = atan((s.speed * rate) / w.gravity().max(LEAST)) * m.lean;
         s.roll += (clamp(lean + if s.grounded { list * 0.8 } else { 0.0 }, -0.75, 0.75) - s.roll) * ease(6.0, dt);
     } else {
         // carried: on the ground like anything else

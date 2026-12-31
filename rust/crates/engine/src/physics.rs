@@ -80,6 +80,8 @@ impl Physics {
             impulse_joints: ImpulseJointSet::new(), multibody_joints: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), pipeline: PhysicsPipeline::new(), hits: Hits::default(), impacts: vec![], unheard: vec![],
         }
     }
+    /// m/s² everything falls with now
+    pub fn falls(&self) -> f64 { -self.gravity[1] }
     pub fn step(&mut self) {
         let g = self.gravity;
         self.pipeline.step(Vector::new(g[0] as f32, g[1] as f32, g[2] as f32), &self.params, &mut self.islands, &mut self.broad, &mut self.narrow, &mut self.bodies, &mut self.colliders, &mut self.impulse_joints, &mut self.multibody_joints, &mut self.soft, &mut self.ccd, &(), &self.hits);

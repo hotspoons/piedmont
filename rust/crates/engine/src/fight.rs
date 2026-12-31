@@ -59,10 +59,10 @@ impl Body {
         }
         false
     }
-    /// Up and down. `floor`: how much higher the ground is where they are now than where they were.
-    pub fn fall(&mut self, dt: f64, floor: f64) {
+    /// Up and down, at `g` m/s². `floor`: how much higher the ground is where they are now than where they were.
+    pub fn fall(&mut self, dt: f64, g: f64, floor: f64) {
         if self.up <= 0.0 && self.rise <= 0.0 { return }
-        self.rise -= 9.81 * dt;
+        self.rise -= g * dt;
         self.up += self.rise * dt - floor;
         if self.up <= 0.0 { (self.up, self.rise) = (0.0, 0.0) }
     }
@@ -154,7 +154,7 @@ mod tests {
             let now = f64::from(i) * dt;
             b.tick(dt);
             at = [at[0] + b.vel[0] * dt, at[1] + b.vel[1] * dt];
-            b.fall(dt, 0.0);
+            b.fall(dt, 9.81, 0.0);
             high = high.max(b.up);
             let m = Mover { at: [-40.0 + fast * now, 0.0], vel: [fast, 0.0], half, ..CAR };
             if let Some(v) = b.meet(at, 0.0, 0.5, &m, dt, now, share, &mut luck) { assert!(hit.is_none(), "hit twice"); hit = Some(v) }
