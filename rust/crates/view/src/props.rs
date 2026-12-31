@@ -81,11 +81,12 @@ pub fn chance(a: f64, b: f64) -> f64 { crate::street::own(((a * 16.0).round() as
 
 /// The rocks of a stream (`world/streamrocks.ts`), by the points of its fine ground, `each` of which stands for so many
 /// square metres: boulders in a rocky reach and up its steep banks, cobbles on a gravel one, next to none in sand.
-pub fn rocks(beds: &Beds, plan: &Plan, points: &[[f32; 3]], each: f64) -> Vec<Thing> {
+pub async fn rocks(beds: &Beds, plan: &Plan, points: &[[f32; 3]], each: f64) -> Vec<Thing> {
     const MANY: [f64; 4] = [0.0, 0.004, 0.05, 0.11];
     const MOST: usize = 1500;
     let mut out: Vec<(f64, Thing)> = vec![];
-    for p in points {
+    for (i, p) in points.iter().enumerate() {
+        if i % 512 == 511 { piedmont_engine::files::breath().await }
         let [x, y, z] = p.map(f64::from);
         let c = chance(x, z);
         if c > 0.2 * each { continue }

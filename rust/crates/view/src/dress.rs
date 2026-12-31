@@ -704,7 +704,26 @@ pub(crate) mod timing {
     fn no_piece_holds_its_breath() {
         let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
         let mut s = piedmont_os::site(std::path::Path::new(&map)).unwrap();
+        // the middle of the map; and where most of its brooks with measured banks run together, within 2.5 km of there
         s.settle(0.0, 0.0);
+        let parts: Vec<_> = s.nearest().into_iter().filter_map(|t| s.laid(t.key)).flat_map(|l| l.0).collect();
+        let points = |w: &Wet| w.streams.iter().filter(|b| b.banks.is_some()).flat_map(|b| b.pts.iter().map(|p| [p[0], -p[1]])).filter(|p| p[0].hypot(p[1]) < 2500.0).map(|p| p.map(f64::to_bits)).collect::<Vec<_>>();
+        let brooks: BTreeSet<[u64; 2]> = parts.iter().flat_map(|p| points(&p.water)).chain(points(&s.wet)).collect();
+        let brooks: Vec<[f64; 2]> = brooks.into_iter().map(|p| p.map(f64::from_bits)).collect();
+        let round = |a: &[f64; 2]| brooks.iter().filter(|b| (a[0] - b[0]).hypot(a[1] - b[1]) < 300.0).count();
+        let brook = brooks.iter().step_by(8).max_by_key(|a| round(a)).copied();
+        for (what, at) in [("in the middle", Some([0.0; 2])), ("by the brooks", brook)] {
+            let Some(at) = at else { println!("AT no brooks here"); continue };
+            println!("AT {what}, {at:.0?}");
+            timed(&map, &mut s, at);
+        }
+    }
+    /// the town and the water a tile is made with: a map in pieces has both in them
+    async fn round(town: Option<Arc<Town>>, laid: Option<(Vec<Arc<Laid>>, [f64; 2], [f64; 2])>, wet: Arc<Wet>) -> Option<(Arc<Town>, Arc<Wet>)> {
+        match (town, laid) { (Some(t), _) => Some((t, wet)), (_, Some((parts, lo, hi))) => Some((Arc::new(Town::new(Arc::new(Plan::join(&parts, lo, hi).await))), Arc::new(Wet::join(parts.iter().map(|p| &p.water), lo, hi)))), _ => None }
+    }
+    fn timed(map: &str, s: &mut Site, at: [f64; 2]) {
+        s.settle(at[0], at[1]);
         let town = (!s.pieces()).then(|| Arc::new(Town::new(s.plan.clone())));
         let grove = Arc::new(Grove::of(s.place));
         let (mut most, mut sums) = (0f64, [(0, 0.0, 0.0); 2]);
@@ -717,9 +736,9 @@ pub(crate) mod timing {
             let (key, fine) = (t.key, t.fine);
             let run = |w: &mut dyn FnMut() -> bool| { let (mut all, mut worst, mut n) = (0.0, (0.0, 0, ""), 0); loop { let at = Instant::now(); let done = w(); let ms = at.elapsed().as_secs_f64() * 1e3; all += ms; if ms > worst.0 { worst = (ms, n, piedmont_engine::files::did()) } n += 1; if done { break (all, worst, n) } } };
             let mut out = None;
-            let mut w = Work::new(None, move |_| async move { match (town, laid) { (Some(t), _) => Some(t), (_, Some((parts, lo, hi))) => Some(Arc::new(Town::new(Arc::new(Plan::join(&parts, lo, hi).await)))), _ => None } }).make(Ok(vec![]));
+            let mut w = Work::new(None, move |_| round(town, laid, wet)).make(Ok(vec![]));
             let first = run(&mut || { out = w.more(); out.is_some() });
-            let Some(town) = out.flatten() else { println!("{key:?} has no plan"); continue };
+            let Some((town, wet)) = out.flatten() else { println!("{key:?} has no plan"); continue };
             let mut p = None;
             let mut w = Work::new(None, move |b| async move { piece(&crate::built_in(), &t, &town, &wet, &grove, None, Some((b, Form::Etc)), None, Bare(&[])).await }).make(photo);
             let (all, worst, n) = run(&mut || { p = w.more(); p.is_some() });
@@ -754,7 +773,7 @@ pub(crate) mod timing {
                         piedmont_engine::files::slice(own_time, f64::INFINITY);
                         Work::new(None, move |b| async move {
                             piedmont_engine::files::doing("plan");
-                            let town = match (town, laid) { (Some(t), _) => t, (_, Some((parts, lo, hi))) => Arc::new(Town::new(Arc::new(Plan::join(&parts, lo, hi).await))), _ => return };
+                            let Some((town, wet)) = round(town, laid, wet).await else { return };
                             piece(&crate::built_in(), &t, &town, &wet, &grove, None, Some((b, Form::Etc)), None, Bare(&[])).await;
                         }).make(photo).finish();
                         for (k, v) in piedmont_engine::files::long() { let e = now.entry(k).or_default(); *e = [e[0].max(v[0]), e[1] + v[1]] }

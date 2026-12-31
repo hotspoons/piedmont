@@ -49,7 +49,9 @@ pub async fn cut(t: &Tile, plan: &Plan, sunk: &[f32], ground: &mut Vec<Corner>, 
     if !t.fine { return vec![] }
     let split = |i: usize, k: usize| i < cols - 1 && k < rows - 1 && [0, 1, cols, cols + 1].iter().any(|o| f64::from(far[k * cols + i + o]) < NEAR);
     let mut gone = vec![];
-    let mut points: HashMap<(usize, usize), u32> = HashMap::new();
+    // (the points that squares share, by row and column of the finer grid; 0: not made yet, for that is a post)
+    let across = (cols - 1) * CUT + 1;
+    let mut points = vec![0u32; across * ((rows - 1) * CUT + 1)];
     let mut new: Vec<u32> = vec![];
     let mut spots = vec![];
     for k in 0..rows - 1 { for i in 0..cols - 1 {
@@ -70,8 +72,8 @@ pub async fn cut(t: &Tile, plan: &Plan, sunk: &[f32], ground: &mut Vec<Corner>, 
         for (v, row) in own.iter_mut().enumerate() { for (u, o) in row.iter_mut().enumerate() {
             let post = (u % CUT == 0 && v % CUT == 0).then(|| q[u / CUT + v / CUT * 2]);
             if let Some(p) = post { *o = p as u32; continue }
-            let key = (i * CUT + u, k * CUT + v);
-            if let Some(p) = points.get(&key) { *o = *p; continue }
+            let key = (k * CUT + v) * across + i * CUT + u;
+            if points[key] != 0 { *o = points[key]; continue }
             let (mut x, mut z, mut p) = at(u, v);
             let straight = v == 0 && !beside[0] || u == CUT && !beside[1] || v == CUT && !beside[2] || u == 0 && !beside[3];
             let c = if straight {
@@ -96,7 +98,7 @@ pub async fn cut(t: &Tile, plan: &Plan, sunk: &[f32], ground: &mut Vec<Corner>, 
             *o = ground.len() as u32;
             spots.push(c.at);
             ground.push(c);
-            points.insert(key, *o);
+            points[key] = *o;
         } }
         for v in 0..CUT { for u in 0..CUT { let (a, b, c, d) = (own[v][u], own[v][u + 1], own[v + 1][u], own[v + 1][u + 1]); new.extend([a, c, b, b, c, d]) } }
         // a lap wherever the square next door has not these points: both lie on one line, but not to the last bit
@@ -120,5 +122,5 @@ pub async fn cut(t: &Tile, plan: &Plan, sunk: &[f32], ground: &mut Vec<Corner>, 
     breath().await;
     // (a square is some 3.7 m wide)
     let wide = (0..3).step_by(2).map(|k| (t.mesh.pos[3 + k] - t.mesh.pos[k]).powi(2)).sum::<f32>().sqrt();
-    crate::props::rocks(beds, plan, &spots, f64::from(wide).powi(2) / (CUT * CUT) as f64)
+    crate::props::rocks(beds, plan, &spots, f64::from(wide).powi(2) / (CUT * CUT) as f64).await
 }
