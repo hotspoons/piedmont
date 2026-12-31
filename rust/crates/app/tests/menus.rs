@@ -74,6 +74,9 @@ fn every_page() {
         look(&mut g, &mut m, "12-a-games-menu");
         (g.world.board.menu, g.world.board.prompt, g.world.board.end) = (None, None, Some("Every lamp is lit".into()));
         look(&mut g, &mut m, "13-the-end");
-        g.world.board.end = None
+        g.world.board.end = None;
+        g.world.board.hold = Some(("a new one", 0.7));
+        look(&mut g, &mut m, "14-held");
+        g.world.board.hold = None
     }
 }
