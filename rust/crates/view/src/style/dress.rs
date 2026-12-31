@@ -5,8 +5,8 @@ use piedmont_engine::theme::Theme;
 
 /// a colour that is what it is: `Dress::tone` leaves it alone (over the 24 bits of the colour)
 const SET: u32 = 1 << 24;
-/// what is written has at least so much contrast to what it is written on
-const LEAST: f32 = 4.5;
+/// what is written has at least so much contrast to what it is written on: 4.5, and a little for what shines through
+const LEAST: f32 = 4.7;
 
 fn light(c: u32) -> f32 { let [r, g, b, _] = Tone(c, 1.0).ink(); 0.2126 * r + 0.7152 * g + 0.0722 * b }
 pub(super) fn contrast(a: u32, b: u32) -> f32 { let (a, b) = (light(a) + 0.05, light(b) + 0.05); a.max(b) / a.min(b) }
@@ -37,16 +37,24 @@ impl Inks {
     fn of(t: &Theme) -> (Inks, Vec<String>) {
         let own = OWN[t.like];
         let [page, ink, soft, line, accent, on, mark, warn] = t.colors;
-        let mut i = Inks { page: page.unwrap_or(own.page), ink: ink.unwrap_or(own.ink), soft: soft.unwrap_or(own.soft), line: line.unwrap_or(own.line), accent: accent.unwrap_or(own.accent), on: on.unwrap_or(own.on), mark: own.mark, warn: warn.unwrap_or(own.warn) };
+        let mut i = Inks { page: page.unwrap_or(own.page), ink: ink.unwrap_or(own.ink), soft: soft.or(ink.map(|i| mix(i, page.unwrap_or(own.page), 0.25))).unwrap_or(own.soft), line: line.unwrap_or(own.line), accent: accent.unwrap_or(own.accent), on: on.unwrap_or(own.on), mark: own.mark, warn: warn.unwrap_or(own.warn) };
         let mut said = vec![];
-        let mut mend = |name: &str, c: &mut u32, on: &[u32], given: bool| { let (to, had) = readable(*c, on); if had && given { said.push(format!("menu: {name} #{:06x} cannot be read on what it is written on, so it is #{to:06x}", *c)) } *c = to };
         // (Garage's walls are as light as the room makes them, whatever colour they have)
         let garage = t.like == 2;
         if garage { i.page = three::wall(i.page) }
-        let grounds = |i: &Inks, k: f32| [i.page, if garage { three::lamp(i.page) } else { mix(i.page, i.ink, k) }];
-        mend("ink", &mut i.ink, &[i.page], ink.is_some());
-        let g = grounds(&i, 0.24);
+        // (on a grey that is neither light nor dark nothing can be read, and still less on what is raised from it)
+        let room = |c: u32| contrast(c, 0).max(contrast(c, 0xffffff));
+        if !garage && room(i.page) < 10.0 { let to = if light(i.page) > 0.3 { 0xffffff } else { 0 }; let was = i.page; i.page = (1..=20).map(|n| mix(was, to, n as f32 / 20.0)).find(|c| room(*c) >= 10.0).unwrap_or(to); if page.is_some() { said.push(format!("menu: nothing can be read on the page #{was:06x}, so it is #{:06x}", i.page)) } }
+        // (Wide shot lets a little of the world through, which may be as light as snow or as dark as night)
+        let wide = t.like == 3;
+        let grounds = |i: &Inks, k: f32| [i.page, if garage { three::lamp(i.page) } else { mix(i.page, i.ink, k) }, if !wide { i.page } else if light(i.page) < 0.18 { mix(i.page, 0xffffff, 0.2) } else { mix(i.page, 0, 0.05) }];
+        let mut mend = |name: &str, c: &mut u32, on: &[u32], given: bool| { let (to, had) = readable(*c, on); if had && given { said.push(format!("menu: {name} #{:06x} cannot be read on what it is written on, so it is #{to:06x}", *c)) } *c = to };
+        // (what is raised from the page is so by the ink, so that has to be read on the page first)
+        let mut to = Inks { ink: readable(i.ink, &[i.page]).0, ..i };
+        to.ink = readable(to.ink, &grounds(&to, 0.24)).0;
+        let g = grounds(&to, 0.24);
         mend("ink", &mut i.ink, &g, ink.is_some());
+        i.ink = to.ink;
         let g = grounds(&i, 0.16);
         mend("soft", &mut i.soft, &g, soft.is_some());
         mend("warn", &mut i.warn, &g, warn.is_some());
@@ -62,7 +70,7 @@ impl Inks {
     fn instead(&self, like: usize, c: u32) -> Option<u32> {
         use super as s;
         let deep = mix(self.accent, if light(self.on) > 0.2 { 0 } else { 0xffffff }, 0.35);
-        let quiet = || readable(mix(self.soft, self.page, 0.2), &[self.page, self.lift(0.06)]).0;
+        let quiet = || readable(mix(self.soft, self.page, 0.2), &[self.page, self.lift(0.16)]).0;
         Some(match like {
             0 => match c {
                 c if c == s::INK.0 || c == s::WHITE.0 => self.ink,
@@ -98,7 +106,7 @@ impl Inks {
         let (page, ink, soft, accent, on) = (t(self.page), t(self.ink), t(self.soft), t(self.accent), t(self.on));
         let away = if light(self.on) > 0.2 { 0 } else { 0xffffff };
         let (well, line, track) = (t(mix(self.accent, away, 0.25)), t(mix(self.accent, self.on, 0.35)), t(mix(self.accent, self.on, 0.4)));
-        let (mark, warn, lift) = (t(self.mark), t(self.warn), |k: f32| t(self.lift(k)));
+        let (mark, warn, lift) = (t(self.mark), t(self.warn), |k: f32| t(self.lift(if look == 2 { k * 0.5 } else { k })));
         // (Garage's room has a light of its own, so that what is written on it can be read)
         let rest = Paint { plate: NONE, stripe: NONE, name: ink, hint: soft, says: soft, value: mark, danger: warn, warn, well: lift(0.03), line: t(self.line), track: lift(0.24), fill: accent, knob: ink, picked: lift(0.24), on_picked: ink, other: soft, arrow: soft, cap: lift(0.1), edge: lift(0.35), key: ink, button: mark };
         let hand = Paint { plate: accent, stripe: NONE, name: on, hint: on, says: on, value: on, danger: on, warn: on, well, line, track, fill: on, knob: on, picked: on, on_picked: accent, other: on, arrow: on, cap: on, edge: on, key: accent, button: accent };

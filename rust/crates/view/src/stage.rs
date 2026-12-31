@@ -109,6 +109,9 @@ fn pose(mut all: Vec<Thing>, at: V, [nose, up]: [V; 2], s: &Shapes) -> Option<Po
     let edge = |k: usize| feet.iter().fold([f32::MAX, f32::MIN], |e, p| [e[0].min(p[k]), e[1].max(p[k])]);
     let foot = [edge(0), edge(2)].map(|e| (e[0] + e[1]) / 2.0);
     let long = (hi[0] - lo[0]).max(hi[2] - lo[2]);
+    // what touches with one small spot does not stand but flies: it is over its floor
+    let size = |k: usize| { let e = edge(k); e[1] - e[0] };
+    let flies = size(0).max(size(2)) < long * 0.2 && hi[1] - lo[1] < long * 0.6;
     let mid = [foot[0].clamp(lo[0] + long * 0.42, (hi[0] - long * 0.42).max(lo[0] + long * 0.42)).clamp(lo[0], hi[0]), (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
     let round = feet.iter().map(|p| (p[0] - mid[0]).hypot(p[2] - mid[2]) * 1.2).fold((0.6 * long.min(6.0) + 0.3 * (long - 6.0).max(0.0)).max(0.4 * (hi[1] - lo[1])), f32::max);
     for t in &mut all { for k in 0..3 { t.m[k][3] -= mid[k] } }
@@ -118,9 +121,6 @@ fn pose(mut all: Vec<Thing>, at: V, [nose, up]: [V; 2], s: &Shapes) -> Option<Po
     points.retain(|p| seen.insert(p.map(|v| (v / step) as i32)));
     let points: Vec<V> = points.iter().map(|p| std::array::from_fn(|k| f64::from(p[k] - mid[k]))).collect();
     let half = (FOV.to_radians() / 2.0).tan();
-    // what touches with one small spot does not stand but flies: it is over its floor
-    let size = |k: usize| { let e = edge(k); e[1] - e[0] };
-    let flies = size(0).max(size(2)) < long * 0.2 && hi[1] - lo[1] < long * 0.6;
     let low = f64::from(lo[1] - mid[1]) - if flies { f64::from((hi[1] - lo[1]).max(long * 0.2)) * 0.5 } else { 0.0 };
     // (how far off depends on from how high, and that on how far off: the third time it is as good as exact)
     let (mut over, mut far, mut ways) = (f64::from(SLANT), 0.0, [[[0.0; 3]; 3]; 5]);

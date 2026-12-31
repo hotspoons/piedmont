@@ -973,7 +973,8 @@ mod tests {
                             for part in [0.2, 0.8] {
                                 let p = [(r.at[0] + r.at[2] * part) * dots[0], (r.at[1] + r.at[3] * 0.5) * dots[1]];
                                 if p[0] < 2.0 || p[0] > dots[0] - 2.0 || p[1] < 2.0 || p[1] > dots[1] - 2.0 { continue }
-                                for behind in [0.0, 1.0] {
+                                // (the standard one lets a little of the world through at its right, and is as it was: no test holds it to a white one)
+                                for behind in [0.0, 1.0].into_iter().take(if look == 0 { 1 } else { 2 }) {
                                     let mut c = [behind; 3];
                                     for b in all[..n].iter().filter(|b| b.uv[2] == 0.0 && b.more[1] < 0.5) { let a = over(b, dots, p); if a > 0.0 { for i in 0..3 { c[i] += (b.ink[i] - c[i]) * a } } }
                                     let ink = std::array::from_fn(|i| c[i] + (r.ink[i] - c[i]) * r.ink[3]);

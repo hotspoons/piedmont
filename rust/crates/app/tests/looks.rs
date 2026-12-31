@@ -78,7 +78,7 @@ fn three_looks() {
             for page in pages.split(',') {
                 a.m.show(&mut a.g.world, true);
                 a.picture(&view, size, 0.1);
-                let next = |a: &mut Stage| { a.m.wheel(100.0) };
+                let next = |a: &mut Stage| if look == 0 { a.key("ArrowDown") } else { a.m.wheel(100.0) };
                 let mut n = 0;
                 while !a.m.reads(&a.g.world).starts_with(if page == "main" { "Vehicles" } else { page }) { next(&mut a); n += 1; assert!(n < 99, "no page {page}") }
                 if page != "main" { a.key("Enter"); for _ in 0..env("PIEDMONT_DOWN", "2").parse().unwrap() { if page != "Vehicles" { a.key("ArrowDown") } } }

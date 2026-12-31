@@ -62,6 +62,7 @@ impl From<bool> for Hand { fn from(b: bool) -> Hand { Hand(u8::from(b)) } }
 /// (tools/fonts.py makes those of the looks: they have the letters that are used, drawn in one way each)
 const HANDS: [&str; 10] = ["IBMPlexSans-Regular", "IBMPlexSans-SemiBold", "Fraunces-Title", "Fraunces-Text", "Archivo-Broad", "Archivo-Firm", "Archivo-Even", "LeagueGothic", "BarlowCondensed-Medium", "BarlowCondensed-SemiBold"];
 /// Those that are there. A page has only the first two in it and fetches the others when a menu is drawn with them (`bring`).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 static HELD: [std::sync::OnceLock<&'static [u8]>; 10] = [const { std::sync::OnceLock::new() }; 10];
 fn held(n: usize) -> Option<&'static [u8]> {
     match n { 0 => return Some(include_bytes!("../fonts/IBMPlexSans-Regular.ttf")), 1 => return Some(SEMI), _ => {} }
@@ -75,6 +76,7 @@ pub(crate) fn lacks(n: u8) -> Option<&'static str> { held(n.into()).is_none().th
 /// how many are there
 pub(crate) fn there() -> usize { (0..HANDS.len()).filter(|n| held(*n).is_some()).count() }
 /// A font that was fetched. Until then, and if it is no font, its lines are written in the usual one.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn bring(name: &str, bytes: Vec<u8>) -> bool {
     let Some(n) = HANDS.iter().position(|h| *h == name) else { return false };
     if FontRef::try_from_slice(&bytes).is_err() || rustybuzz::Face::from_slice(&bytes, 0).is_none() { return false }
