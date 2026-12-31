@@ -174,7 +174,7 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   let lamp = frame.sun.rgb * seen;
   var out = c * lamp * down * (0.62 * mix(max(nl, 0.0), side, many) + 0.5 * max(sun.y, 0.0));
   // through it: a blade passes about as much light as it throws back, yellower and purer than it went in
-  let through = c * vec3f(1.08, 1.12, 0.46); let ahead = max(dot(e, -sun), 0.0);
+  let through = c * vec3f(1.3, 1.22, 0.42); let ahead = max(dot(e, -sun), 0.0);
   out += through * lamp * mix(down, 1.0, 0.4) * (1.05 * mix(max(-nl, 0.0), side, many) + (1.3 * pow(ahead, 4.0) + 2.2 * pow(ahead, 20.0)) * (0.3 + 0.7 * t));
   let hv = normalize(sun + e);
   out += lamp * down * pow(max(dot(n, hv), 0.0), 36.0) * (0.05 + 0.6 * pow(1.0 - max(dot(e, hv), 0.0), 5.0)) * 1.5 * (1.0 - smoothstep(3.0, 12.0, off));

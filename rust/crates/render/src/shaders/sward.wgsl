@@ -27,9 +27,8 @@ fn grass(at: vec2f, t: f32, blade: f32, px: f32) -> vec3f {
   let spot = noise(at * 0.055) * 0.5 + noise(at * 0.23 + 7.0) * 0.32 + 0.09;
   let k = dry * 0.42 + (spot - 0.5) * 0.95 + (blade - 0.5) * 0.55 + t * 0.22;
   var c = mix(frame.blade.rgb * vec3f(0.66, 0.92, 0.6), frame.blade.rgb, smoothstep(0.05, 0.42, k));
-  // (a tip is paler than its foot before it is yellower)
-  let tip = mix(frame.tip.rgb, frame.blade.rgb * 1.25, 0.72);
-  c = mix(c, tip, smoothstep(0.45, 0.95, k));
+  // (pale tips are what makes a lawn soft: greener ones left dark gaps between short tufts)
+  c = mix(c, frame.tip.rgb, smoothstep(0.45, 0.95, k));
   // the odd dead or red stem
   c = mix(c, frame.tip.rgb * vec3f(0.78, 0.58, 0.42), step(0.93, blade) * 0.6);
   // winter is two grasses: what stops growing in the cold and what does not, in patches
@@ -38,7 +37,6 @@ fn grass(at: vec2f, t: f32, blade: f32, px: f32) -> vec3f {
   c = mix(c, straw * (0.6 + 0.55 * fract(blade * 5.7)) * mix(0.75, 1.0, t), gone * 0.94 * step(0.001, fade));
   // starved and scorched where it is thin, before it is gone altogether
   c = mix(c, straw * (0.5 + 0.4 * blade), 0.75 * amount(LAWN) * smoothstep(0.42, 0.78, noise(at * 0.42 + 17.0) * 0.6 + noise(at * 1.55) * 0.4));
-  c = mix(vec3f(dot(c, vec3f(0.3, 0.55, 0.15))), c, 0.86);
   return weeds(c, at, blade) * mix(0.62, 1.0, smoothstep(0.0, 0.55, t));
 }
 const TURN = mat2x2f(0.8, -0.6, 0.6, 0.8);
