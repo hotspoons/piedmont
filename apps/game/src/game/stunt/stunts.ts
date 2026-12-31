@@ -35,7 +35,8 @@
 // car actually drives — so sampling it at t=0 and t=1 gives the entry and exit poses directly, and
 // they cannot disagree with the surface for the same reason the surface is where it is.
 
-import { PIECE_BY_TYPE, type PathPoint, type PieceDef } from '@apex/stunt-pieces/pieces'
+import type { PathPoint, PieceDef } from '@apex/stunt-pieces/pieces'
+import { across, PIECES, shapeOf, type Shape } from './pieces'
 import { CELL, LEVEL_H } from '@apex/stunt-pieces/geometry'
 import { areaOf, inside } from '../../world/polygon'
 import type { FrameStamp } from '../../editor/store/schema'
@@ -99,6 +100,8 @@ export interface StuntFixture {
   yaw_deg: number
   /** how far the fixture's base floats above the ground under `at`. 0 sits it on the road */
   lift_m?: number
+  /** as in a mirror: a bend to the left is one to the right */
+  flip?: boolean
   /** how tightly the approach curves bend, 0.25 (direct) … 2 (a long sweep) */
   tightness?: number
   /**
@@ -213,11 +216,12 @@ export const DEFAULT_TIGHTNESS = 0.8
 
 /** Every piece that is a stunt rather than a straight or a bit of scenery. */
 export function stuntPieces(): PieceDef[] {
-  return Object.values(PIECE_BY_TYPE).filter((p) => p.group === 'stunts' || p.group === 'curves' || p.group === 'flow')
+  // (a straight tunnel is filed with the straights there)
+  return Object.values(PIECES).filter((p) => p.group === 'stunts' || p.group === 'curves' || p.group === 'flow' || p.profile === 'tube')
 }
 
 export function pieceOf(type: string): PieceDef | null {
-  return PIECE_BY_TYPE[type] ?? null
+  return PIECES[type] ?? null
 }
 
 /* ---- standing a piece up anywhere -------------------------------------------------------------- */
@@ -238,7 +242,7 @@ export function toSite(f: StuntFixture, local: { x: number; y: number; z: number
   const { w, h } = fixtureSize(f)
   // centre the footprint, then turn it
   const lx = local.x - w / 2
-  const lz = local.z - h / 2
+  const lz = (local.z - h / 2) * (f.flip ? -1 : 1)
   const a = (f.yaw_deg * Math.PI) / 180
   const c = Math.cos(a)
   const s = Math.sin(a)
@@ -254,7 +258,8 @@ export function dirToSite(f: StuntFixture, local: { x: number; z: number }): { x
   const a = (f.yaw_deg * Math.PI) / 180
   const c = Math.cos(a)
   const s = Math.sin(a)
-  return { x: local.x * c - local.z * s, y: local.x * s + local.z * c }
+  const z = local.z * (f.flip ? -1 : 1)
+  return { x: local.x * c - z * s, y: local.x * s + z * c }
 }
 
 /** The four corners of the footprint, in order, for suppressing the road under it. */
@@ -897,12 +902,47 @@ export function ribbonGeometry(path: Pose[], halfWidth: number): { positions: Fl
   return { positions, indices }
 }
 
-/** Every drivable surface of a connected fixture: the approach, the stunt and the way out. */
+/** The surface of a way that is not flat from side to side: a tube, or a bend with a wall outside. */
+export function shellGeometry(path: Pose[], shape: Shape): { positions: Float32Array; indices: Uint32Array } {
+  const n = path.length
+  if (n < 2) return { positions: new Float32Array(0), indices: new Uint32Array(0) }
+  const frames = path.map((p) => {
+    const t = tangentOf(p)
+    const w = p.up ?? { x: 0, y: 0, z: 1 }
+    const d = w.x * t.x + w.y * t.y + w.z * t.z
+    const u = [w.x - t.x * d, w.y - t.y * d, w.z - t.z * d]
+    const l = Math.hypot(u[0], u[1], u[2]) || 1
+    const [x, y, z] = u.map((v) => v / l)
+    return { up: [x, y, z], right: [t.y * z - t.z * y, t.z * x - t.x * z, t.x * y - t.y * x] }
+  })
+  const run = [0]
+  for (let i = 1; i < n; i++) run.push(run[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y, path[i].z - path[i - 1].z))
+  const side = Math.sign(frames[n >> 1].right[2]) || 1
+  const positions: number[] = []
+  const indices: number[] = []
+  let wide = 0
+  path.forEach((p, i) => {
+    const { up, right } = frames[i]
+    const line = across(shape, Math.min(run[i], run[n - 1] - run[i]), right[2], side, shape === 'tube' ? 28 : 10)
+    wide = line.length
+    for (const [x, y] of line) positions.push(p.x + right[0] * x + up[0] * y, p.y + right[1] * x + up[1] * y, p.z + right[2] * x + up[2] * y)
+    if (!i) return
+    for (let k = 0; k + 1 < wide; k++) {
+      const a = (i - 1) * wide + k
+      indices.push(a, a + 1, a + wide, a + 1, a + wide + 1, a + wide)
+    }
+  })
+  return { positions: new Float32Array(positions), indices: new Uint32Array(indices) }
+}
+
+/** Every drivable surface of a connected fixture: the approach, the stunt and the way out. `piece`: what it is, where its way through is not flat from side to side. */
 export function fixtureGeometry(
   parts: { approach: Pose[]; through: Pose[]; departure: Pose[] },
   halfWidth: number,
+  piece = '',
 ): { positions: Float32Array; indices: Uint32Array } {
-  const runs = [parts.approach, parts.through, parts.departure].filter((p) => p.length >= 2).map((p) => ribbonGeometry(p, halfWidth))
+  const shape = shapeOf(piece)
+  const runs = [parts.approach, parts.through, parts.departure].filter((p) => p.length >= 2).map((p) => (p === parts.through && shape !== 'flat' ? shellGeometry(p, shape) : ribbonGeometry(p, halfWidth)))
   const nPos = runs.reduce((a, r) => a + r.positions.length, 0)
   const nIdx = runs.reduce((a, r) => a + r.indices.length, 0)
   const positions = new Float32Array(nPos)

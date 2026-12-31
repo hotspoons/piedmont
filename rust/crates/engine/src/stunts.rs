@@ -54,7 +54,7 @@ fn less(a: V, b: V) -> V { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
 fn ease(lo: f64, hi: f64, v: f64) -> f64 { let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 
 /// the pieces there are, and how many cells each is long and wide
-pub const PIECES: [(&str, f64, f64); 21] = [("waves", 2.0, 1.0), ("table", 2.0, 1.0), ("start", 1.0, 1.0), ("straight", 1.0, 1.0), ("ramp", 1.0, 1.0), ("rampDown", 1.0, 1.0), ("hump", 1.0, 1.0), ("jump", 2.0, 1.0), ("curve", 1.0, 1.0), ("curve2", 2.0, 2.0), ("bank2", 4.0, 4.0), ("bank6", 6.0, 6.0), ("cross", 1.0, 1.0), ("loop", 2.0, 2.0), ("drawbridge", 1.0, 1.0), ("corkscrew", 4.0, 1.0), ("split", 2.0, 2.0), ("join", 2.0, 2.0), ("tunnel1", 1.0, 1.0), ("tunnel", 2.0, 1.0), ("tunnel2", 2.0, 2.0)];
+pub const PIECES: [(&str, f64, f64); 23] = [("bridge", 2.5, 1.0), ("turn", 2.0, 2.0), ("waves", 2.0, 1.0), ("table", 2.0, 1.0), ("start", 1.0, 1.0), ("straight", 1.0, 1.0), ("ramp", 1.0, 1.0), ("rampDown", 1.0, 1.0), ("hump", 1.0, 1.0), ("jump", 2.0, 1.0), ("curve", 1.0, 1.0), ("curve2", 2.0, 2.0), ("bank2", 4.0, 4.0), ("bank6", 6.0, 6.0), ("cross", 1.0, 1.0), ("loop", 2.0, 2.0), ("drawbridge", 1.0, 1.0), ("corkscrew", 4.0, 1.0), ("split", 2.0, 2.0), ("join", 2.0, 2.0), ("tunnel1", 1.0, 1.0), ("tunnel", 2.0, 1.0), ("tunnel2", 2.0, 2.0)];
 /// how long a loop's round is, seen from the side, and how steep it is after so many metres of it, rad
 const ROUND: f64 = TAU * LOOP + RISE;
 fn steep(s: f64) -> f64 {
@@ -75,6 +75,136 @@ fn rounded(s: f64) -> [f64; 2] {
 /// is a place in there? The corners go round against the clock.
 pub fn inside(q: &[[f64; 2]; 4], x: f64, y: f64) -> bool { (0..4).all(|i| { let (a, b) = (q[i], q[(i + 1) % 4]); (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) >= 0.0 }) }
 pub fn size(piece: &str) -> Option<[f64; 2]> { PIECES.iter().find(|p| p.0 == piece).map(|p| [p.1 * CELL, p.2 * CELL]) }
+/// how much of `bridge` each of its two leaves is
+const LEAF: f64 = 0.4;
+/// rad: how far `bank6` leans at most, and over how much of its way a bank comes up and goes down again, m
+const STEEP: f64 = 0.95;
+const LEANS: f64 = 38.0;
+/// A quarter of a circle that leans inward (`bankedArc` and the ramps of its track in the arcade's stunt-pieces): the middle rises, so that the inner edge stays where it was.
+fn banked(r: f64, most: f64, t: f64) -> (V, V) {
+    let (a, d) = (t * FRAC_PI_2, t.min(1.0 - t) * FRAC_PI_2 * r);
+    let (s, c) = (most * ease(0.0, LEANS, d)).sin_cos();
+    ([r * a.sin(), HALF * s, CELL / 2.0 + r - r * a.cos()], [-a.sin() * s, c, a.cos() * s])
+}
+/// What a way is from side to side: flat, a tube that closes over it from each of its mouths, or with a wall that goes on
+/// up from its outer edge as far as it leans. `bank.ts` and `TUBE_RADIUS` of the arcade's stunt-pieces.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape { Flat, Tube, Bowl }
+impl Shape {
+    fn of(piece: &str) -> Shape { match piece { "tunnel1" | "tunnel" | "tunnel2" => Shape::Tube, "turn" | "bank6" => Shape::Bowl, _ => Shape::Flat } }
+    /// how much there is of the tube or of the wall, `from` m from the nearer end, and which side the wall is on
+    fn much(self, p: &Pose, from: f64) -> (f64, f64) {
+        match self {
+            Shape::Flat => (0.0, 0.0),
+            Shape::Tube => (ease(0.0, MOUTH, from), 0.0),
+            Shape::Bowl => { let r = frame(p).0[2]; (ease(0.0, 1.0, r.abs().min(1.0).asin() / 0.8), r.signum()) }
+        }
+    }
+    /// how far the surface goes to the left and to the right, along itself
+    fn reach(self, p: &Pose, from: f64) -> [f64; 2] {
+        let (k, side) = self.much(p, from);
+        match self {
+            Shape::Flat => [-HALF, HALF],
+            Shape::Tube => { let w = HALF + (PI * TUBE - HALF) * k; [-w, w] }
+            Shape::Bowl => { let w = HALF + ((WALL - frame(p).0[2].abs().min(1.0).asin()).max(0.0) * CURL + RUN) * k; if side < 0.0 { [-w, HALF] } else { [-HALF, w] } }
+        }
+    }
+    /// a place on the surface, so far right of the middle along it: how far right and up of the way it is, and how far it leans there, rad, to the left where that is more than nothing
+    fn at(self, p: &Pose, from: f64, x: f64) -> (f64, f64, f64) {
+        let (k, side) = self.much(p, from);
+        match self {
+            Shape::Tube if k > 1e-6 => { let r = TUBE / k; let (s, c) = (x / r).sin_cos(); (r * s, r * (1.0 - c), x / r) }
+            Shape::Bowl if x * side > HALF && k > 1e-6 => {
+                let (most, d) = ((WALL - frame(p).0[2].abs().min(1.0).asin()).max(0.0) * k, x * side - HALF);
+                let a = (d / CURL).min(most);
+                let past = d - a * CURL;
+                (side * (HALF + CURL * a.sin() + past * a.cos()), CURL * (1.0 - a.cos()) + past * a.sin(), side * a)
+            }
+            _ => (x, 0.0, 0.0)
+        }
+    }
+}
+/// m: how wide a tunnel is from its middle, and over how much of its way it closes
+const TUBE: f64 = 11.0;
+const MOUTH: f64 = 18.0;
+/// A wall stands so steep at its top, rad, comes to it on a round of so many metres, and goes on for so many
+const WALL: f64 = 1.48;
+const CURL: f64 = 8.0;
+const RUN: f64 = 7.0;
+/// m: how thick a tube and a wall are
+const SHELL: f64 = 0.35;
+/// the way the surface looks at a place that leans so far to the left
+fn leant(p: &Pose, a: f64) -> V { let (r, u) = frame(p); let (s, c) = a.sin_cos(); [0, 1, 2].map(|i| u[i] * c - r[i] * s) }
+/// a way with what it is across
+#[derive(Clone, Debug)]
+struct Lane { way: Vec<Pose>, shape: Shape, run: Vec<f64> }
+impl Lane {
+    fn new(way: Vec<Pose>, shape: Shape) -> Lane { let run = runs(&way); Lane { way, shape, run } }
+    /// how far the i-th place is from the nearer end
+    fn from(&self, i: usize) -> f64 { self.run[i].min(self.run[self.run.len() - 1] - self.run[i]) }
+    /// a place of the surface over the i-th, so far right, `over` it, and the way it looks
+    fn spot(&self, i: usize, x: f64, over: f64) -> (V, V) {
+        let (p, (r, u)) = (&self.way[i], frame(&self.way[i]));
+        let (out, lift, a) = self.shape.at(p, self.from(i), x);
+        let n = leant(p, a);
+        ([0, 1, 2].map(|k| p.at[k] + r[k] * out + u[k] * lift + n[k] * over), n)
+    }
+    /// how far off the surface somebody is who is nearest to the i-th place, and how far it leans there
+    fn off(&self, i: usize, at: V) -> (f64, f64) {
+        const N: usize = 64;
+        let (p, (r, u)) = (&self.way[i], frame(&self.way[i]));
+        let d = less(at, p.at);
+        let (x, y, from) = (dot(d, r), dot(d, u), self.from(i));
+        let [lo, hi] = self.shape.reach(p, from);
+        (0..=N).map(|k| { let (o, l, a) = self.shape.at(p, from, lo + (hi - lo) * k as f64 / N as f64); ((o - x).hypot(l - y), a) }).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap()
+    }
+    /// Triangles of what is driven on, each corner; between the edges in `n` parts
+    fn driven(&self) -> Vec<V> {
+        if self.shape == Shape::Flat { return strip(&finer(&self.way), -HALF, HALF, 0.0).into_iter().map(|v| v.0).collect() }
+        let n = if self.shape == Shape::Tube { 56 } else { 20 };
+        let row = |i: usize| { let [lo, hi] = self.shape.reach(&self.way[i], self.from(i)); (0..=n).map(|k| self.spot(i, lo + (hi - lo) * f64::from(k) / f64::from(n), 0.0).0).collect::<Vec<V>>() };
+        let mut out = vec![];
+        let mut last = row(0);
+        for i in 1..self.way.len() {
+            let now = row(i);
+            for k in 0..n as usize { out.extend([last[k], last[k + 1], now[k], last[k + 1], now[k + 1], now[k]]) }
+            last = now
+        }
+        out
+    }
+    /// everything of it that is seen
+    fn faces(&self, kerbs: bool, ground: Ground) -> Vec<Face> {
+        let mut out = if self.shape == Shape::Tube { vec![] } else { poured(&self.way, kerbs, Some(ground)) };
+        if self.shape == Shape::Flat { return out }
+        let n = if self.shape == Shape::Tube { 28 } else { 10 };
+        // (a metre at a time: it is round from side to side, and hardly along it)
+        let row = |i: usize| {
+            let [mut lo, mut hi] = self.shape.reach(&self.way[i], self.from(i));
+            if self.shape == Shape::Bowl { if hi > HALF { lo = HALF } else if lo < -HALF { hi = -HALF } else { (lo, hi) = (HALF, HALF) } }
+            (0..=n).map(|k| { let x = lo + (hi - lo) * f64::from(k) / f64::from(n); let ((a, up), (b, _)) = (self.spot(i, x, 0.0), self.spot(i, x, -SHELL)); (a, b, up, x) }).collect::<Vec<_>>()
+        };
+        let mut at = 0;
+        let mut last = row(0);
+        while at + 1 < self.way.len() {
+            let next = (at + 2).min(self.way.len() - 1);
+            let (now, s, t) = (row(next), self.run[at], self.run[next]);
+            for k in 0..n as usize {
+                let (a, b, c, d) = (&last[k], &last[k + 1], &now[k + 1], &now[k]);
+                if long(less(a.0, b.0)).max(long(less(c.0, d.0))) < 1e-3 { continue }
+                out.push(Face { what: What::Lined, at: [a.0, b.0, c.0, d.0], way: [a.2, b.2, c.2, d.2], on: [[s, 0.0, 1.0, a.3], [s, 0.0, 1.0, b.3], [t, 0.0, 1.0, c.3], [t, 0.0, 1.0, d.3]] });
+                out.push(Face { what: What::Under, at: [a.1, b.1, c.1, d.1], way: [a.2, b.2, c.2, d.2].map(|u| u.map(|v| -v)), on: [[s, HUNG, HUNG, a.3], [s, HUNG, HUNG, b.3], [t, HUNG, HUNG, c.3], [t, HUNG, HUNG, d.3]] })
+            }
+            // the edges, as thick as it is
+            for k in [0, n as usize] {
+                let (a, d) = (&last[k], &now[k]);
+                let way = { let (o, i) = (if k == 0 { &last[1] } else { &last[k - 1] }, a); unit(less(i.0, o.0)) };
+                out.push(Face { what: What::Side, at: [a.0, d.0, d.1, a.1], way: [way; 4], on: [[s, 0.0, HUNG, 0.0], [t, 0.0, HUNG, 0.0], [t, SHELL, HUNG, 0.0], [s, SHELL, HUNG, 0.0]] })
+            }
+            (last, at) = (now, next)
+        }
+        out
+    }
+}
 /// The line a car takes through a piece, at 0 to 1 of it: a place in its box (along it, up, across it) and the way its
 /// surface looks there.
 pub fn lane(piece: &str, t: f64) -> (V, V) {
@@ -92,8 +222,11 @@ pub fn lane(piece: &str, t: f64) -> (V, V) {
         "jump" => ([t * 2.0 * CELL, if t < 0.3 { ease(0.05, 0.42, t) * 3.6 } else if t < 0.7 { 3.0 * (1.0 - ease(0.3, 0.7, t)) } else { 0.0 }, h], UP),
         "curve" => arc(h),
         "curve2" | "tunnel2" => arc(CELL + h),
-        "bank2" => arc(3.0 * CELL + h),
-        "bank6" => arc(5.0 * CELL + h),
+        "turn" => banked(CELL + h, 0.8, t),
+        "bank2" => banked(3.0 * CELL + h, 0.55, t),
+        "bank6" => banked(5.0 * CELL + h, STEEP, t),
+        // two halves of a drawbridge over a gap; the line through it is only a guide
+        "bridge" => { let k = (t.min(1.0 - t) / LEAF).min(1.0); ([t * 2.5 * CELL, 6.0 * ((k - 0.1) / 0.9).max(0.0).powi(2), h], UP) }
         // straight in, once round while it drifts sideways, so that the way out clears the way in, straight out
         "loop" => {
             let (round, wide) = (ROUND.hypot(ASIDE), rounded(ROUND)[0]);
@@ -125,7 +258,7 @@ pub enum End { None, Road { s: f64, chain: usize }, /** on the ground at a place
 /// A piece at a place. `yaw`: anticlockwise from east, degrees; `kerbs`: red and white along its edges; `lies`: it goes
 /// up and down with the ground under it, as a road does, and does not stand level.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Fixture { pub id: String, pub name: String, pub piece: String, pub at: [f64; 2], pub yaw: f64, pub lift: f64, pub tight: f64, pub kerbs: bool, pub lies: bool, pub entry: End, pub exit: End }
+pub struct Fixture { pub id: String, pub name: String, pub piece: String, pub at: [f64; 2], pub yaw: f64, pub lift: f64, pub tight: f64, pub kerbs: bool, pub lies: bool, /** as in a mirror: what bends to the left bends to the right */ pub flip: bool, pub entry: End, pub exit: End }
 /// the roads of a map: a place so many metres along one of them
 pub type Way<'a> = &'a dyn Fn(f64, usize) -> Option<Pose>;
 pub type Ground<'a> = &'a dyn Fn(f64, f64) -> f64;
@@ -146,14 +279,15 @@ impl Fixture {
         let id: String = v["id"].as_str()?.into();
         Some(Fixture {
             name: v["name"].as_str().unwrap_or(&id).into(), id, piece: v["piece"].as_str()?.into(), at: [n(&v["at"][0])?, n(&v["at"][1])?], yaw: n(&v["yaw_deg"])?,
-            lift: n(&v["lift_m"]).unwrap_or(0.0), tight: n(&v["tightness"]).unwrap_or(TIGHT), kerbs: v["style"] == "stuntin", lies: v["lies"] == true, entry: end(&v["entry"], &v["entry_s"], true), exit: end(&v["exit"], &v["exit_s"], false),
+            lift: n(&v["lift_m"]).unwrap_or(0.0), tight: n(&v["tightness"]).unwrap_or(TIGHT), kerbs: v["style"] == "stuntin", lies: v["lies"] == true, flip: v["flip"] == true, entry: end(&v["entry"], &v["entry_s"], true), exit: end(&v["exit"], &v["exit_s"], false),
         })
     }
     fn turned(&self, x: f64, z: f64) -> [f64; 2] { let (s, c) = self.yaw.to_radians().sin_cos(); [x * c - z * s, x * s + z * c] }
     /// from a place in the piece's box to one on the map; `at` is its middle
-    fn place(&self, p: V) -> V { let [w, h] = size(&self.piece).unwrap_or([0.0; 2]); let q = self.turned(p[0] - w / 2.0, p[2] - h / 2.0); [self.at[0] + q[0], self.at[1] + q[1], self.lift + p[1]] }
+    fn place(&self, p: V) -> V { let [w, h] = size(&self.piece).unwrap_or([0.0; 2]); let q = self.turned(p[0] - w / 2.0, (p[2] - h / 2.0) * self.way()); [self.at[0] + q[0], self.at[1] + q[1], self.lift + p[1]] }
+    fn way(&self) -> f64 { if self.flip { -1.0 } else { 1.0 } }
     /// the corners of the ground it stands on, going round
-    pub fn footprint(&self) -> [[f64; 2]; 4] { let [w, h] = size(&self.piece).unwrap_or([0.0; 2]); [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].map(|c| { let p = self.place([c[0], 0.0, c[1]]); [p[0], p[1]] }) }
+    pub fn footprint(&self) -> [[f64; 2]; 4] { let [w, h] = size(&self.piece).unwrap_or([0.0; 2]); let [near, far] = if self.flip { [h, 0.0] } else { [0.0, h] }; [[0.0, near], [w, near], [w, far], [0.0, far]].map(|c| { let p = self.place([c[0], 0.0, c[1]]); [p[0], p[1]] }) }
     /// is this place on the ground it stands on?
     pub fn covers(&self, x: f64, y: f64) -> bool { inside(&self.footprint(), x, y) }
     /// the line through it, in `n` parts, standing on a height
@@ -162,7 +296,7 @@ impl Fixture {
         (0..=n).map(|i| {
             let t = i as f64 / n as f64;
             let ((p, up), a, b) = (lane(&self.piece, t), lane(&self.piece, (t - e).max(0.0)).0, lane(&self.piece, (t + e).min(1.0)).0);
-            let (mut at, d, u) = (self.place(p), self.turned(b[0] - a[0], b[2] - a[2]), self.turned(up[0], up[2]));
+            let (mut at, d, u) = (self.place(p), self.turned(b[0] - a[0], (b[2] - a[2]) * self.way()), self.turned(up[0], up[2] * self.way()));
             at[2] += base;
             Pose { at, way: unit([d[0], d[1], b[1] - a[1]]), up: [u[0], u[1], up[1]] }
         }).collect()
@@ -184,7 +318,9 @@ impl Fixture {
     pub fn under(&self) -> [[f64; 2]; 4] {
         let ([w, _], z) = (size(&self.piece).unwrap_or([0.0; 2]), (0..=32).map(|i| lane(&self.piece, f64::from(i) / 32.0).0[2]));
         let (lo, hi) = z.fold((f64::MAX, f64::MIN), |a, z| (a.0.min(z), a.1.max(z)));
-        [[0.0, lo - HALF - 2.0], [w, lo - HALF - 2.0], [w, hi + HALF + 2.0], [0.0, hi + HALF + 2.0]].map(|c| { let p = self.place([c[0], 0.0, c[1]]); [p[0], p[1]] })
+        let wide = match Shape::of(&self.piece) { Shape::Flat => HALF + 2.0, Shape::Tube => TUBE + 1.5, Shape::Bowl => HALF + 14.0 };
+        let [lo, hi] = if self.flip { [hi + wide, lo - wide] } else { [lo - wide, hi + wide] };
+        [[0.0, lo], [w, lo], [w, hi], [0.0, hi]].map(|c| { let p = self.place([c[0], 0.0, c[1]]); [p[0], p[1]] })
     }
     /// its way in, or its way out
     pub fn port(&self, entry: bool, base: f64) -> Pose { let p = self.path(32, base); if entry { p[0] } else { p[32] } }
@@ -396,8 +532,8 @@ const RULED: &str = "rule";
 piedmont_tune::knobs! {
     /// how many are put up by rule, on a square kilometre there is room for so many on
     pub struct Often "stunts", "Stunts" in "stunts" {
-        low: "Jumps and bumps", "per km²", [0.0, 12.0, 1.0], 5.0, "At most this many jumps, humps, waves and tables on each square kilometer, where the roads have room. 0: none. Needs Stunts on in the menu, or a game that asks for them.";
-        large: "Loops and corkscrews", "per km²", [0.0, 6.0, 1.0], 3.0, "At most this many of the large ones on each square kilometer, where there is open ground beside a road. 0: none.";
+        low: "Stunts on roads", "per km²", [0.0, 12.0, 1.0], 5.0, "At most this many jumps, humps, waves, tables, tunnels and drawbridges on each square kilometer, where the roads have room. 0: none. Needs Stunts on in the menu, or a game that asks for them.";
+        large: "Stunts beside roads", "per km²", [0.0, 6.0, 1.0], 3.0, "At most this many loops, corkscrews and banked turns on each square kilometer, where there is open ground. 0: none.";
     }
 }
 /// Those by rule: which squares of the map somebody has looked over, and what there is room for on each that nobody has chosen from yet.
@@ -495,7 +631,7 @@ fn by_rule(w: &mut World) {
 }
 
 /// one that stands
-struct Stands { id: String, /** the ground under it was as fine as it gets */ fine: bool, /** what lies under the ways to it and from it */ joins: Vec<Bare>, lanes: Vec<Vec<Pose>>, faces: Vec<Face>, body: RigidBodyHandle, /** lowest and highest corner of all of it */ span: [V; 2] }
+struct Stands { id: String, /** the ground under it was as fine as it gets */ fine: bool, /** what lies under the ways to it and from it */ joins: Vec<Bare>, lanes: Vec<Lane>, /** where the traffic goes over it */ guides: Vec<Vec<V>>, faces: Vec<Face>, body: RigidBodyHandle, /** lowest and highest corner of all of it */ span: [V; 2] }
 /// the stunts of a world
 #[derive(Default)]
 pub struct Stunts { pub list: Vec<Fixture>, up: Vec<Stands>, roads: Vec<Vec<V>>, /** another number whenever something stands that did not */ pub stamp: u64 }
@@ -509,37 +645,42 @@ const ALIGN: f64 = 40.0;
 const PULL: f64 = 11.0;
 impl Stunts {
     /// every way there is a surface along, and whether it has kerbs
-    pub fn lanes(&self) -> impl Iterator<Item = (&[Pose], bool)> { self.up.iter().flat_map(|s| s.lanes.iter().map(|l| (&l[..], self.list.iter().any(|f| f.id == s.id && f.kerbs)))) }
+    pub fn lanes(&self) -> impl Iterator<Item = (&[Pose], bool)> { self.up.iter().flat_map(|s| s.lanes.iter().map(|l| (&l.way[..], self.list.iter().any(|f| f.id == s.id && f.kerbs)))) }
     /// everything of them that is seen
     pub fn faces(&self) -> impl Iterator<Item = &Face> { self.up.iter().flat_map(|s| &s.faces) }
-    /// the nearest place of any way, at most 12 m off: which way, where in it, and how far
-    fn near(&self, at: V) -> Option<(&[Pose], usize, f64)> {
-        let mut best: Option<(&[Pose], usize, f64)> = None;
-        for s in self.up.iter().filter(|s| (0..3).all(|i| at[i] > s.span[0][i] - 12.0 && at[i] < s.span[1][i] + 12.0)) { for l in &s.lanes { for (i, p) in l.iter().enumerate() {
-            let d = long(less(p.at, at));
-            if d <= 12.0 && best.is_none_or(|b| d < b.2) { best = Some((l, i, d)) }
-        } } }
+    /// The nearest place of any way, at most 12 m off: which way, where in it, how far, and how far its surface leans there. (In a tube or on a wall it is the surface
+    /// that is near and not the middle: three times that counts, so that nobody is held who only flies through.)
+    fn near(&self, at: V) -> Option<Near<'_>> {
+        let mut best: Option<Near> = None;
+        for s in self.up.iter().filter(|s| (0..3).all(|i| at[i] > s.span[0][i] - 12.0 && at[i] < s.span[1][i] + 12.0)) { for l in &s.lanes {
+            let Some((i, d)) = l.way.iter().map(|p| long(less(p.at, at))).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
+            if d > if l.shape == Shape::Flat { 12.0 } else { 30.0 } { continue }
+            let (far, lean) = if l.shape == Shape::Flat { (d, 0.0) } else { let (d, lean) = l.off(i, at); (d * 3.0, lean) };
+            if far <= 12.0 && best.is_none_or(|b| far < b.far) { best = Some(Near { way: &l.way, i, far, lean }) }
+        } }
         best
     }
     /// the ways of one: to it, through it and from it
-    pub fn lanes_of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a [Pose]> { self.up.iter().filter(move |s| s.id == id).flat_map(|s| s.lanes.iter().map(|l| &l[..])) }
+    pub fn lanes_of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a [Pose]> { self.up.iter().filter(move |s| s.id == id).flat_map(|s| s.lanes.iter().map(|l| &l.way[..])) }
     /// does the one of this name stand, or is it still too far off?
     pub fn stands(&self, id: &str) -> bool { self.up.iter().any(|s| s.id == id) }
     /// is this what one is driven on?
     pub fn has(&self, body: RigidBodyHandle) -> bool { self.up.iter().any(|s| s.body == body) }
     /// is this on the surface of one?
-    pub fn on(&self, at: V) -> bool { self.near(at).is_some_and(|n| n.2 < HALF + 1.0) }
+    pub fn on(&self, at: V) -> bool { self.near(at).is_some_and(|n| n.far < HALF + 1.0) }
 }
+#[derive(Clone, Copy, Debug)]
+struct Near<'a> { way: &'a [Pose], i: usize, far: f64, lean: f64 }
 /// Which way the surface looks that a car is about to be on: along the way and not through the air, for a loop is over itself;
 /// the near end of it counts five times the far one.
-fn ahead(lane: &[Pose], from: usize, metres: f64, way: V) -> V {
+fn ahead(lane: &[Pose], from: usize, metres: f64, way: V, lean: f64) -> V {
     // (up and down counts too: the web game leaves it out, and on the front of a loop, where the way goes straight up, it
     // looks back down to the flat and lets go of the car)
     let step = if dot(lane[from].way, way) < 0.0 { -1 } else { 1 };
     let (mut run, mut i, mut sum) = (0.0, from, [0.0; 3]);
     while run < metres {
         let k = 1.0 - 0.8 * (run / metres);
-        for (s, u) in sum.iter_mut().zip(lane[i].up) { *s += u * k }
+        for (s, u) in sum.iter_mut().zip(if lean == 0.0 { lane[i].up } else { leant(&lane[i], lean) }) { *s += u * k }
         let Some(next) = i.checked_add_signed(step).filter(|n| *n < lane.len()) else { break };
         run += long(less(lane[next].at, lane[i].at));
         i = next;
@@ -589,7 +730,7 @@ impl World {
     /// What nothing stands on and what the traffic goes over, after the list is another one; the ground is made again where it is not what it was.
     fn cleared(&mut self) {
         let bare: Vec<Bare> = self.get::<Stunts>().map_or(vec![], |s| s.list.iter().flat_map(|f| if f.id.starts_with(RULED) { let mut v = vec![Bare { at: f.under(), road: false }]; v.extend(s.up.iter().filter(|u| u.id == f.id).flat_map(|u| u.joins.iter().copied())); v } else { vec![Bare { at: f.footprint(), road: true }] }).collect());
-        let ramps = self.get::<Stunts>().map_or(vec![], |s| s.up.iter().flat_map(|u| u.lanes.iter()).filter(|l| l.iter().all(|p| p.up[2] > 0.85)).map(|l| l.iter().map(|p| p.at).collect()).collect());
+        let ramps = self.get::<Stunts>().map_or(vec![], |s| s.up.iter().flat_map(|u| u.guides.iter().cloned()).collect());
         let Some(s) = &mut self.site else { return };
         s.ramps = Arc::new(ramps);
         if *s.bare == bare { return }
@@ -637,18 +778,25 @@ pub(crate) fn build(w: &mut World, _: f64) {
     let (id, fine) = (s.list[which].id.clone(), fine(w, &s.list[which]));
     // (the ground under what joins it, some ten metres at a time)
     let joins = [&c.approach, &c.departure].into_iter().flat_map(|l| { let n = (l.len() / 8).max(1); (0..l.len().saturating_sub(1)).step_by(n).map(move |i| [&l[i], &l[(i + n).min(l.len() - 1)]]) }).map(|e| { let [a, b] = e.map(|p| { let a = frame(p).0; [p.at, a] }); let side = |[p, a]: [V; 2], k: f64| [p[0] + a[0] * k, p[1] + a[1] * k]; let k = HALF + 1.5; Bare { at: [side(a, k), side(b, k), side(b, -k), side(a, -k)], road: false } }).collect();
-    let lanes: Vec<Vec<Pose>> = [c.approach, c.through, c.departure].into_iter().filter(|p| p.len() > 1).collect();
+    let f = &s.list[which];
+    let shape = Shape::of(&f.piece);
+    let guides = [&c.approach, &c.through, &c.departure].into_iter().filter(|p| p.len() > 1 && p.iter().all(|p| p.up[2] > 0.85)).map(|l| l.iter().map(|p| p.at).collect()).collect();
+    let n = c.through.len();
+    // (a bridge is two ways with nothing between them, but the open ends of both)
+    let leaves = if f.piece == "bridge" { let k = (n as f64 * LEAF) as usize; vec![c.through[..=k].to_vec(), c.through[n - 1 - k..].to_vec()] } else { vec![c.through] };
+    let caps: Vec<Face> = if let [a, b] = &leaves[..] { [(a.last().unwrap(), 1.0), (&b[0], -1.0)].map(|(p, to)| { let (r, u) = frame(p); let q = |x: f64, y: f64| [0, 1, 2].map(|i| p.at[i] + r[i] * x + u[i] * y); Face { what: What::Side, at: [q(-HALF, 0.0), q(HALF, 0.0), q(HALF, -SLAB), q(-HALF, -SLAB)], way: [p.way.map(|v| v * to); 4], on: [[0.0, 0.0, HUNG, 0.0], [HALF * 2.0, 0.0, HUNG, 0.0], [HALF * 2.0, SLAB, HUNG, 0.0], [0.0, SLAB, HUNG, 0.0]] } }).to_vec() } else { vec![] };
+    let lanes: Vec<Lane> = std::iter::once(Lane::new(c.approach, Shape::Flat)).chain(leaves.into_iter().map(|l| Lane::new(l, shape))).chain([Lane::new(c.departure, Shape::Flat)]).filter(|l| l.way.len() > 1).collect();
     let (mut at, mut span): (Vec<Vector>, [V; 2]) = (vec![], [[f64::MAX; 3], [f64::MIN; 3]]);
-    for (v, ..) in lanes.iter().flat_map(|l| strip(&finer(l), -HALF, HALF, 0.0)) { at.push(Vector::new(v[0] as f32, v[2] as f32, -v[1] as f32)); for i in 0..3 { span[0][i] = span[0][i].min(v[i]); span[1][i] = span[1][i].max(v[i]) } }
-    let faces: Vec<Face> = { let g = |x: f64, y: f64| w.ground(x, -y).unwrap_or(f64::MIN); let kerbs = s.list[which].kerbs; lanes.iter().flat_map(|l| poured(l, kerbs, Some(&g))).collect() };
+    for v in lanes.iter().flat_map(Lane::driven) { at.push(Vector::new(v[0] as f32, v[2] as f32, -v[1] as f32)); for i in 0..3 { span[0][i] = span[0][i].min(v[i]); span[1][i] = span[1][i].max(v[i]) } }
+    let faces: Vec<Face> = { let g = |x: f64, y: f64| w.ground(x, -y).unwrap_or(f64::MIN); let kerbs = s.list[which].kerbs; lanes.iter().flat_map(|l| l.faces(kerbs, &g)).chain(caps).collect() };
     // (what is solid is so for a car that comes from the side)
-    for f in faces.iter().filter(|f| f.what == What::Side && f.on[2][2] < HUNG) { for i in [0, 1, 2, 0, 2, 3] { let v = f.at[i]; at.push(Vector::new(v[0] as f32, v[2] as f32, -v[1] as f32)) } }
+    for f in faces.iter().filter(|f| f.what == What::Side && f.on.iter().all(|o| o[2] < HUNG)) { for i in [0, 1, 2, 0, 2, 3] { let v = f.at[i]; at.push(Vector::new(v[0] as f32, v[2] as f32, -v[1] as f32)) } }
     let idx: Vec<[u32; 3]> = (0..at.len() as u32 / 3).map(|i| [i * 3, i * 3 + 1, i * 3 + 2]).collect();
     let body = match ColliderBuilder::trimesh(at, idx) { Ok(c) => w.physics.fixed([0.0; 3], Physics::describe(c.friction(1.1).user_data(crate::physics::CARRIES), Layer::Structure, false)), Err(e) => { bad.push(format!("a stunt cannot be driven on: {e}")); w.physics.fixed([0.0, -1.0e4, 0.0], ColliderBuilder::ball(0.1)) } };
     w.said.extend(bad);
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let s = w.get_mut::<Stunts>().unwrap();
-    s.up.push(Stands { id, fine, joins, lanes, faces, body, span });
+    s.up.push(Stands { id, fine, joins, lanes, guides, faces, body, span });
     s.stamp = NEXT.fetch_add(1, Ordering::Relaxed);
     w.cleared()
 }
@@ -658,18 +806,18 @@ pub(crate) fn hold(w: &mut World, dt: f64) {
     let Some(s) = w.get::<Stunts>() else { return };
     let Some(c) = &w.car else { return };
     let (p, q) = c.pose(&w.physics);
-    let Some((lane, i, d)) = s.near([p[0], -p[2], p[1]]) else { return };
+    let Some(Near { way: lane, i, far: d, lean }) = s.near([p[0], -p[2], p[1]]) else { return };
     let strength = 1.0 - ease(HOLD, RELEASE, d);
     if strength <= 0.0 { return }
     let f = turn(q, [1.0, 0.0, 0.0]);
-    let up = ahead(lane, i, (c.state.speed.abs() * AHEAD[0]).clamp(AHEAD[1], AHEAD[2]), [f[0], -f[2], f[1]]);
+    let up = ahead(lane, i, (c.state.speed.abs() * AHEAD[0]).clamp(AHEAD[1], AHEAD[2]), [f[0], -f[2], f[1]], lean);
     let up = [up[0], up[2], -up[1]];
-    let under = { let u = frame(&lane[i]).1; [u[0], u[2], -u[1]] };
+    let under = { let u = leant(&lane[i], lean); [u[0], u[2], -u[1]] };
     // (how it turns: from here to the next place of the way, as fast as that is come to)
     let (a, b) = (i.saturating_sub(1), (i + 1).min(lane.len() - 1));
     let v = c.velocity(&w.physics);
     let fast = dot([v[0], -v[2], v[1]], lane[i].way) / long(less(lane[b].at, lane[a].at)).max(0.01);
-    let with = cross(frame(&lane[a]).1, frame(&lane[b]).1).map(|v| v * fast);
+    let with = cross(leant(&lane[a], lean), leant(&lane[b], lean)).map(|v| v * fast);
     let with = [with[0], with[2], -with[1]];
     let World { car: Some(c), physics, .. } = w else { return };
     if d < HOLD { c.stands_on = Some(under) }
@@ -760,7 +908,7 @@ mod tests {
         for _ in 0..60 * 12 {
             // a loop leads a whole lane to the side
             let (p, q) = g.world.car.as_ref().unwrap().pose(&g.world.physics);
-            let on = g.world.stunts().and_then(|s| { let (l, i, _) = s.near([p[0], -p[2], p[1]])?; l.get(i + 14).or(l.last()).map(|p| p.at) });
+            let on = g.world.stunts().and_then(|s| { let Near { way: l, i, .. } = s.near([p[0], -p[2], p[1]])?; l.get(i + 14).or(l.last()).map(|p| p.at) });
             let steer = on.map_or(0.0, |t| { let d = turn([-q[0], -q[1], -q[2], q[3]], [t[0] - p[0], t[2] - p[1], -t[1] - p[2]]); (d[2].atan2(d[0].max(1.0)) * 2.5).clamp(-1.0, 1.0) });
             let v = g.world.car.as_ref().unwrap().state.speed;
             g.world.hands = Some(crate::car::Controls { throttle: if v < fast { 1.0 } else { 0.0 }, steer, ..Default::default() });
@@ -772,6 +920,84 @@ mod tests {
             if out { break }
         }
         (high, head, out, slow)
+    }
+    /// The editor shows the pieces as they are here: `pieces.ts` and this have the places of one file. PIEDMONT_WRITE=1 writes it anew.
+    #[test]
+    fn the_editor_has_the_same_pieces() {
+        const PLACES: usize = 24;
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../apps/game/test/fixtures/stunt-lanes.json");
+        let mm = |v: f64| (v * 1e4).round() / 1e4 + 0.0;
+        let all: serde_json::Map<_, _> = PIECES.iter().map(|(p, w, h)| (p.to_string(), json!({ "cells": [w, h], "places": (0..=PLACES).map(|i| { let (a, u) = lane(p, i as f64 / PLACES as f64); [a, u].concat().into_iter().map(mm).collect::<Vec<_>>() }).collect::<Vec<_>>() }))).collect();
+        if std::env::var("PIEDMONT_WRITE").is_ok() { std::fs::write(file, Value::from(all.clone()).to_string() + "\n").unwrap() }
+        let was: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        for (p, v) in &all {
+            assert_eq!(was[p]["cells"][0].as_f64(), v["cells"][0].as_f64(), "{p}");
+            for i in 0..=PLACES { for k in 0..6 { let of = |v: &Value| v["places"][i][k].as_f64().unwrap(); assert!((of(&was[p]) - of(v)).abs() < 1e-3, "{p} {i} {k}: it is another in the editor") } }
+        }
+    }
+    /// Along a piece by itself, at a speed: how high it came, how far over it was turned, whether it came to the end, and how far off the middle it was at most
+    fn along_one(piece: &str, fast: f64, aside: f64) -> (f64, f64, bool, f64) {
+        let mut g = crate::Game::bare();
+        let w = &mut g.world;
+        w.physics.fixed([1000.0, -1.0, -500.0], Physics::describe(ColliderBuilder::cuboid(900.0, 1.0, 900.0), Layer::Terrain, false));
+        w.enter("drive", None).unwrap();
+        assert!(w.set_stunts(&json!({ "fixtures": [{ "id": "l", "piece": piece, "at": [1000, 500], "yaw_deg": 0, "lift_m": 0.02 }] })).is_empty());
+        let a = Fixture::read(&json!({ "id": "l", "piece": piece, "at": [1000, 500], "yaw_deg": 0 })).unwrap().port(true, 0.0).at;
+        w.place(a[0] - 25.0, -a[1], 0.0);
+        w.car.as_ref().unwrap().shove(&mut w.physics, [fast, 0.0, 0.0], [0.0; 3]);
+        let (mut high, mut head, mut wide, mut last) = (0.0f64, 1.0f64, 0.0f64, 0);
+        for _ in 0..60 * 20 {
+            let (p, q) = g.world.car.as_ref().unwrap().pose(&g.world.physics);
+            let mut to = [p[0] + 20.0, p[1], p[2]];
+            if let Some((l, i)) = g.world.stunts().and_then(|s| { let n = s.near([p[0], -p[2], p[1]])?; Some((n.way.to_vec(), n.i)) }) {
+                (last, wide) = (last.max(i), wide.max(long(less(l[i].at, [p[0], -p[2], p[1]]))));
+                if i + 3 >= l.len() { return (high, head, true, wide) }
+                let t = l[(i + 28).min(l.len() - 1)];
+                let r = frame(&t).0;
+                to = [t.at[0] + r[0] * aside, t.at[2] + r[2] * aside, -(t.at[1] + r[1] * aside)];
+            }
+            let d = turn([-q[0], -q[1], -q[2], q[3]], [to[0] - p[0], to[1] - p[1], to[2] - p[2]]);
+            let v = g.world.car.as_ref().unwrap().state.speed;
+            g.world.hands = Some(crate::car::Controls { throttle: if v < fast { 1.0 } else { 0.0 }, steer: (d[2].atan2(d[0].max(1.0)) * 2.5).clamp(-1.0, 1.0), ..Default::default() });
+            g.frame(1.0 / 60.0);
+            (high, head) = (high.max(p[1]), head.min(turn(q, [0.0, 1.0, 0.0])[1]))
+        }
+        println!("{piece} at {fast}: came to {last}");
+        (high, head, false, wide)
+    }
+    #[test]
+    fn a_car_goes_through_a_tunnel_and_round_a_bank() {
+        for (piece, fast) in [("tunnel1", 25.0), ("tunnel", 20.0), ("tunnel", 45.0), ("tunnel2", 25.0), ("turn", 22.0), ("turn", 38.0), ("bank2", 30.0), ("bank2", 50.0), ("bank6", 40.0), ("bank6", 65.0)] {
+            let (high, head, out, wide) = along_one(piece, fast, 0.0);
+            println!("{piece} at {fast}: {high:.1} m up, upright {head:.2}, {out}, {wide:.1} m off");
+            assert!(out && wide < 14.0, "{piece} at {fast}: {high} {head} {out} {wide}")
+        }
+        // and along the wall of one, on its side
+        let (high, head, out, _) = along_one("tunnel", 40.0, 9.0);
+        assert!(out && high > 3.0 && head < 0.7, "{high} {head} {out}")
+    }
+    /// what is across a way hangs together: it is as long along itself as it says, and stands square to where it looks
+    #[test]
+    fn a_tube_closes_and_a_wall_goes_on() {
+        for (piece, flip) in [("tunnel", false), ("tunnel2", false), ("turn", true), ("bank2", false), ("bank6", false), ("bank6", true)] {
+            let f = one(json!({ "piece": piece, "flip": flip }));
+            let l = Lane::new(f.path(200, 0.0), Shape::of(piece));
+            for i in [0, 6, 20, 100, 170, 200] {
+                let [lo, hi] = l.shape.reach(&l.way[i], l.from(i));
+                let at = |k: i32| lo + (hi - lo) * f64::from(k) / 400.0;
+                for k in 0..400 {
+                    let ((a, n), (b, _)) = (l.spot(i, at(k), 0.0), l.spot(i, at(k + 1), 0.0));
+                    let (d, w) = (less(b, a), at(1) - at(0));
+                    assert!((long(d) - w).abs() < w * 0.01 && dot(d, n).abs() < w * 0.06, "{piece} {i} {k}: {} for {w}", long(d))
+                }
+                let (d, a) = l.off(i, l.spot(i, at(300), 0.0).0);
+                assert!(d < 1.2 && (a - l.shape.at(&l.way[i], l.from(i), at(300)).2).abs() < 0.2, "{piece} {i}: {d} {a}");
+            }
+            // its ends are flat, as wide as a road; in its middle the one is closed, and the other leans to where it goes
+            assert!([0, 200].iter().all(|i| l.shape.reach(&l.way[*i], l.from(*i)) == [-HALF, HALF] && l.way[*i].up[2] > 0.999));
+            let (lo, hi) = { let [lo, hi] = l.shape.reach(&l.way[100], l.from(100)); (l.spot(100, lo, 0.0).0, l.spot(100, hi, 0.0).0) };
+            if l.shape == Shape::Tube { assert!(long(less(lo, hi)) < 1e-6) } else { let to = less(l.way[101].way, l.way[99].way); assert!(dot(l.way[100].up, to) > 0.0 && lo[2].max(hi[2]) > 4.0, "{piece}"); assert!(lo[2].min(hi[2]) > -0.01) }
+        }
     }
     #[test]
     fn a_car_goes_round_a_loop() {

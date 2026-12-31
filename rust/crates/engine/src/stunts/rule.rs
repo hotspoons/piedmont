@@ -1,5 +1,5 @@
-//! Stunts by rule, for a map that nobody has put any on: a jump or a hump now and then on a long, straight, wide road with
-//! no house beside it, and a loop or a corkscrew in a field beside one or in a large car park. `spots` is a function from what lies on a
+//! Stunts by rule, for a map that nobody has put any on: a jump, a hump, a tunnel or a drawbridge now and then on a long, straight, wide road with
+//! no house beside it, a loop or a corkscrew in a field beside one or in a large car park, and a banked turn over the corner between two. `spots` is a function from what lies on a
 //! square of the map to places there is room at, each with its fixture as a stunts.json has it, so that a bake, a plugin or
 //! a game can ask for others. What each place has comes from where it is: the same ones are in the same places every time.
 use crate::{files::breath, lots::{hash, Lot}, plan::{Plan, Road}};
@@ -25,7 +25,7 @@ const BEFORE: f64 = 100.0;
 const AFTER: f64 = 70.0;
 pub const EDGE: f64 = 110.0;
 /// m from the middle of one to where nothing else may begin: half of it, with the way in and out of what stands beside a road
-pub fn reach(piece: &str) -> f64 { match piece { "loop" => 130.0, "corkscrew" => 165.0, _ => 65.0 } }
+pub fn reach(piece: &str) -> f64 { match piece { "loop" => 130.0, "corkscrew" => 165.0, "turn" => 150.0, "bank2" => 200.0, "bank6" => 260.0, "tunnel" => 75.0, "bridge" => 85.0, _ => 65.0 } }
 fn reach_of(s: &Spot) -> f64 { reach(s.made["piece"].as_str().unwrap_or_default()) }
 /// so many of the large ones have the low ones kept off, however many of either are wanted: another number takes more or fewer of the same places
 const FIRST: usize = 6;
@@ -55,6 +55,15 @@ impl Line<'_> {
         (0..=n).all(|i| { let r = self.at(a + (b - a) * i as f64 / n as f64); ((r[0] - p[0]) * d[1] - (r[1] - p[1]) * d[0]).abs() <= off }).then_some(d)
     }
 }
+/// how far along a line it is nearest to a place, and how far off that is
+fn near(l: &Line, p: P) -> (f64, f64) {
+    l.p.windows(2).zip(&l.s).map(|(w, s)| {
+        let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
+        let l2 = d[0] * d[0] + d[1] * d[1];
+        let t = (((p[0] - w[0][0]) * d[0] + (p[1] - w[0][1]) * d[1]) / l2.max(1e-9)).clamp(0.0, 1.0);
+        (s + l2.sqrt() * t, (w[0][0] + d[0] * t - p[0]).long(w[0][1] + d[1] * t - p[1]))
+    }).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0.0, f64::MAX))
+}
 /// so far along a way from a place, and to the right of it
 fn go(p: P, d: P, along: f64, right: f64) -> P { [p[0] + d[0] * along - d[1] * right, p[1] + d[1] * along + d[0] * right] }
 fn cm(v: f64) -> f64 { (v * 100.0).round() / 100.0 }
@@ -72,9 +81,10 @@ fn quiet(r: &Road, rule: &Rule) -> bool { (2.55..=6.0).contains(&r.rank) && r.ha
 
 impl Rule {
     /// is nothing there that one would not have in the way? `own`: the road it is on or beside, `road` m from others
-    fn free(&self, plan: &Plan, p: P, own: usize, road: f64, house: f64) -> bool {
+    fn free(&self, plan: &Plan, p: P, own: usize, road: f64, house: f64) -> bool { self.free_of(plan, p, [own; 2], road, house) }
+    fn free_of(&self, plan: &Plan, p: P, own: [usize; 2], road: f64, house: f64) -> bool {
         let [x, z] = p;
-        plan.roads.edge_in(x, z, road, |w| w != own).is_none() && plan.paths.edge_in(x, z, crate::stunts::HALF + 1.0, |_| true).is_none() && plan.trails.edge_in(x, z, 8.0, |_| true).is_none() && plan.decks.over(x, z, 8.0).next().is_none() && !plan.inside(x, z, house)
+        plan.roads.edge_in(x, z, road, |w| !own.contains(&w)).is_none() && plan.paths.edge_in(x, z, crate::stunts::HALF + 1.0, |_| true).is_none() && plan.trails.edge_in(x, z, 8.0, |_| true).is_none() && plan.decks.over(x, z, 8.0).next().is_none() && !plan.inside(x, z, house)
     }
     /// no pylon and no wire near what is as high as a loop
     fn sky(&self, plan: &Plan, p: P) -> bool {
@@ -94,12 +104,13 @@ impl Rule {
             // which it is, how long, how much road there has to be before and after it, and how far off the houses: nobody flies off
             // the low ones at what is driven in a street, so they have room there too
             const LOW: [f64; 2] = [45.0, 35.0];
-            let all = [("hump", "Hump", 40.0, LOW, self.near), ("waves", "Waves", 80.0, LOW, self.near), ("table", "Table", 80.0, LOW, self.near), ("jump", "Jump", 80.0, [BEFORE, AFTER], self.clear)];
-            let first = ((luck * 4.0) as usize).min(3);
+            let all = [("hump", "Hump", 40.0, LOW, self.near), ("waves", "Waves", 80.0, LOW, self.near), ("table", "Table", 80.0, LOW, self.near), ("jump", "Jump", 80.0, [BEFORE, AFTER], self.clear), ("tunnel", "Tunnel", 80.0, LOW, 22.0), ("bridge", "Drawbridge", 100.0, [90.0, AFTER], self.clear)];
+            const KINDS: usize = 6;
+            let first = ((luck * KINDS as f64) as usize).min(KINDS - 1);
             // (where there is no room for the one it is to be, the next that fits)
-            let fits = (0..4).map(|k| all[(first + k) % 4]).find(|(_, _, long, [before, after], house)| {
+            let fits = (0..KINDS).map(|k| all[(first + k) % KINDS]).find(|(piece, _, long, [before, after], house)| {
                 let (a, z) = if back { (s + 80.0 + before, s + 80.0 - long - after) } else { (s - before, s + long + after) };
-                a.min(z) >= 0.0 && a.max(z) <= l.long() && l.straight(a.min(z), a.max(z), 5.0).is_some() && (0..=5).all(|k| self.free(plan, go(p, d, long * f64::from(k) / 5.0, 0.0), i, 14.0, *house))
+                (*long <= 80.0 || l.straight(if back { s - (long - 80.0) } else { s }, if back { s + 80.0 } else { s + long }, 0.8).is_some()) && (!matches!(*piece, "tunnel" | "bridge") || self.sky(plan, go(p, d, long / 2.0, 0.0))) && a.min(z) >= 0.0 && a.max(z) <= l.long() && l.straight(a.min(z), a.max(z), 5.0).is_some() && (0..=5).all(|k| self.free(plan, go(p, d, long * f64::from(k) / 5.0, 0.0), i, 14.0, *house))
             });
             if let Some((piece, called, long, ..)) = fits {
                 let at = go(p, d, long / 2.0, 0.0);
@@ -124,6 +135,46 @@ impl Rule {
             let ends = json!({ "entry": on(-BEFORE), "exit": on(long + AFTER) });
             let (piece, called) = if cork { ("corkscrew", "Corkscrew") } else { ("loop", "Loop") };
             out.push(Spot { luck: luck * 0.35, at, lies: false, feet: (0..=(long / 20.0) as i32).flat_map(|k| [54.0, 34.0, 14.0].map(|r| go(p, d, 20.0 * f64::from(k), r))).collect(), made: one(piece, of(called, "by"), at, d, ends) })
+        }
+    }
+    /// A banked turn over the corner between two roads that meet, as wide a one as there is room for: whoever comes along one of them and would turn right goes round it and comes out on the other. `e`: which end of `j` is at `i`
+    fn corner(&self, plan: &Plan, [i, j]: [usize; 2], lines: [&Line; 2], e: bool, out: &mut Vec<Spot>) {
+        let [li, lj] = lines;
+        let (at, _) = { let p = lj.at(if e { lj.long() } else { 0.0 }); near(li, p) };
+        // (from the corner outward)
+        let leg = |l: &Line, s: f64, to: f64, m: f64| l.at(s + to * m);
+        let b = (lj, if e { lj.long() } else { 0.0 }, if e { -1.0 } else { 1.0 });
+        for side in [1.0, -1.0] {
+            let a = (li, at, side);
+            for (r, piece, called) in [(220.0, "bank6", "Superspeed turn"), (140.0, "bank2", "Banked turn"), (60.0, "turn", "Banked turn")] {
+                let far = r + 20.0 + BEFORE;
+                let fits = |(l, s, to): (&Line, f64, f64)| { let z = s + to * (far + 6.0); if z < 0.0 || z > l.long() { return None } let y = s + to * r; l.straight(y.min(z), y.max(z), 4.0).map(|d| d.map(|v| v * to)) };
+                let (Some(u), Some(w)) = (fits(a), fits(b)) else { continue };
+                if (u[0] * w[0] + u[1] * w[1]).abs() > 0.26 { continue }
+                // which of the two one comes in on, for the other to be on the right
+                let ((c, u, ri), (o, w, ro)) = if u[1] * w[0] - u[0] * w[1] > 0.0 { ((a, u, i), (b, w, j)) } else { ((b, w, j), (a, u, i)) };
+                let d = u.map(|v| -v);
+                // where the two would cross, if both were straight; and that much inside of it, beside both
+                let (p, q) = (leg(c.0, c.1, c.2, r), leg(o.0, o.1, o.2, r));
+                let k = ((q[0] - p[0]) * w[1] - (q[1] - p[1]) * w[0]) / (d[0] * w[1] - d[1] * w[0]);
+                let off = plan.roads[ro].half + 6.5;
+                let x = go(go(p, d, k, 0.0), d, -off, plan.roads[ri].half + 6.5);
+                // (it turns a quarter exactly, and the roads do not: where the other one comes toward it, it keeps back)
+                let side = { let t = u[0] * w[0] + u[1] * w[1]; let n = [u[0] - w[0] * t, u[1] - w[1] * t]; let l = n[0].long(n[1]); n.map(|v| v / l) };
+                let z = go(x, d, 0.0, r);
+                let x = go(x, d, -(off - (z[0] - q[0]) * side[0] - (z[1] - q[1]) * side[1]).max(0.0), 0.0);
+                let round = |a: f64, r1: f64| go(x, d, r1 * a.sin() - r, r - r1 * a.cos());
+                let feet: Vec<P> = (0..=6).flat_map(|k| [r - 6.0, r + 8.0].map(|r1| round(f64::from(k) * std::f64::consts::FRAC_PI_2 / 6.0, r1))).collect();
+                let mid = round(std::f64::consts::FRAC_PI_4, r);
+                if !feet.iter().chain((1..6).map(|k| round(f64::from(k) * std::f64::consts::FRAC_PI_2 / 6.0, r + 17.0)).collect::<Vec<_>>().iter()).all(|q| self.free_of(plan, *q, [i, j], 9.0, self.clear) && !plan.parked(q[0], q[1])) || !self.sky(plan, mid) { continue }
+                let end_at = |(l, s, to): (&Line, f64, f64), m: f64, d: P, half: f64| end(go(leg(l, s, to, m), d, 0.0, (half / 2.0).min(2.0)), d);
+                let wide = r + 20.0;
+                let at = go(x, d, wide / 2.0 - r, wide / 2.0 - 20.0);
+                let name = match [&plan.roads[ri].name, &plan.roads[ro].name] { [a, b] if a.is_empty() || b.is_empty() => called.to_string(), [a, b] => format!("{called} from {a} to {b}") };
+                let luck = hash(&format!("turn:{:.0},{:.0}", x[0], x[1]));
+                out.push(Spot { luck: luck * 0.35, at, lies: false, feet, made: one(piece, name, at, d, json!({ "flip": true, "entry": end_at(c, far, d, plan.roads[ri].half), "exit": end_at(o, r + 20.0 + AFTER, w, plan.roads[ro].half) })) });
+                break
+            }
         }
     }
     /// a loop in a car park, or else a jump, or a hump in a small one, with room to come to it and to go on
@@ -163,6 +214,14 @@ pub async fn spots(plan: &Plan, lo: P, hi: P, rule: Rule) -> Vec<Spot> {
         let mut s = 50.0;
         while s + 80.0 + 35.0 < l.long() { let p = l.at(s + 40.0); if (0..2).all(|k| p[k] > lo[k] && p[k] < hi[k]) { for back in [false, true] { rule.road(plan, i, &l, s, back, &mut out) } breath().await } s += STEP }
     }
+    // (two of them meet where one of them ends)
+    let quiets: Vec<(usize, Line)> = plan.roads.iter().enumerate().filter(|r| quiet(r.1, &rule) && r.1.two_way).map(|(i, r)| (i, Line::of(&r.line))).filter(|(_, l)| l.long() > 180.0).collect();
+    for (j, lj) in &quiets { for e in [false, true] {
+        let p = lj.at(if e { lj.long() } else { 0.0 });
+        if !(0..2).all(|k| p[k] > lo[k] && p[k] < hi[k]) { continue }
+        for (i, li) in quiets.iter().filter(|q| q.0 != *j) { if near(li, p).1 < 12.0 { rule.corner(plan, [*i, *j], [li, lj], e, &mut out) } }
+        breath().await
+    } }
     // (a car park is looked at from the square its middle is on)
     for l in plan.lots.iter().filter(|l| (0..2).all(|k| { let m = (l.lo[k] + l.hi[k]) / 2.0; m >= lo[k] && m < hi[k] })) { rule.lot(plan, l, &mut out).await }
     out.retain(|s| { let e = reach_of(s).max(EDGE); (0..2).all(|k| s.at[k] > lo[k] + e && s.at[k] < hi[k] - e) });
@@ -203,9 +262,9 @@ mod tests {
     fn only_where_there_is_room() {
         let all = find(&json!({ "branches": [road("secondary", 2)] }));
         let has = |all: &[Spot], p: &str| all.iter().any(|s| s.made["piece"] == p);
-        for p in ["loop", "corkscrew", "jump", "hump", "waves", "table"] { assert!(has(&all, p), "no {p}") }
+        for p in ["loop", "corkscrew", "jump", "hump", "waves", "table", "tunnel", "bridge"] { assert!(has(&all, p), "no {p}") }
         // the first few are of every kind
-        assert!((0..4).all(|i| (0..i).all(|k| all[i].made["piece"] != all[k].made["piece"])));
+        assert!((0..6).all(|i| (0..i).all(|k| all[i].made["piece"] != all[k].made["piece"])));
         assert_eq!(all, find(&json!({ "branches": [road("secondary", 2)] })));
         // every one is a fixture as a file has them; and a loop is right of whoever comes to it, and does not touch the road
         for s in &all {
@@ -222,6 +281,28 @@ mod tests {
         let far: Vec<Value> = (-16..16).map(|i| house(f64::from(i) * 50.0, 58.0)).collect();
         let some = find(&json!({ "branches": [road("secondary", 2)], "buildings": far }));
         assert!(has(&some, "jump") && some.iter().filter(|s| s.made["piece"] == "loop").all(|s| s.at[1] > 0.0));
+    }
+    #[test]
+    fn a_turn_goes_from_one_road_to_the_other() {
+        let to = |id: &str, a: [f64; 2], b: [f64; 2]| json!({ "id": id, "name": id, "highway": "secondary", "lanes": 2, "coords": [[a[0], a[1], 30], [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, 30], [b[0], b[1], 30]], "length_m": 800 });
+        for lean in [0.0, 60.0] {
+            let all = find(&json!({ "branches": [to("Main", [-800.0, 0.0], [800.0, 0.0]), to("Side", [0.0, 0.0], [lean, 800.0])] }));
+            let turns: Vec<_> = all.iter().filter(|s| ["turn", "bank2", "bank6"].contains(&s.made["piece"].as_str().unwrap())).collect();
+            // one in each of the two corners, for whoever turns right
+            assert_eq!(turns.len(), 2, "{lean}");
+            for s in turns {
+                let f = Fixture::read(&s.made).unwrap();
+                let c = crate::stunts::connect(&f, &[], &|_, _| None, Some(&|_, _| 0.0));
+                assert!(c.problems.is_empty(), "{:?}", c.problems);
+                // it leaves one road and comes to the other in their right lanes, and is over neither between
+                let (a, z) = (c.approach[0], *c.departure.last().unwrap());
+                let off = |p: &crate::stunts::Pose| [p.at[1], p.at[0] - p.at[1] * lean / 800.0];
+                let right = |p: &crate::stunts::Pose, side: usize| if side == 0 { p.at[1] * p.way[0] < 0.0 } else { off(p)[1] * p.way[1] > 0.0 };
+                for p in [&a, &z] { let o = off(p); let side = usize::from(o[1].abs() < o[0].abs()); assert!((o[side].abs() - 2.0).abs() < 0.3 && right(p, side), "{} {o:?} {p:?}", f.name) }
+                assert!(c.through.iter().all(|p| { let o = off(p); o[0].abs() > 9.0 && o[1].abs() > 8.0 }), "{}", f.name);
+                assert!(a.way[0] * z.way[1] - a.way[1] * z.way[0] < -0.9, "{} does not turn right", f.name);
+            }
+        }
     }
     #[test]
     fn the_ground_has_to_be_even() {

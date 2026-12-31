@@ -92,7 +92,7 @@ export function addStuntColliders(
   for (const f of fixtures) {
     const parts = connectFixture(f, road, { groundAt: ground, fixture: other })
     if (!parts) continue
-    const g = fixtureGeometry(parts, halfWidth)
+    const g = fixtureGeometry(parts, halfWidth, f.piece)
     if (!g.indices.length) continue
     physics.setStuntSurface(f.id, g.positions, g.indices)
     n++
@@ -176,7 +176,7 @@ export class StuntWorld {
      * worst to debug because every screenshot says it is there.
      */
     if (this.physics) {
-      const g = fixtureGeometry(parts, this.opts.halfWidth ?? 5)
+      const g = fixtureGeometry(parts, this.opts.halfWidth ?? 5, f.piece)
       if (g.indices.length) this.physics.setStuntSurface(f.id, g.positions, g.indices)
     }
   }

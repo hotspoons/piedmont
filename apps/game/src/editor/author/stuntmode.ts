@@ -863,7 +863,7 @@ export class StuntMode {
 
   private piecesTab(root: HTMLElement) {
     root.append(
-      el('p', 'panel-hint', 'Loops, jumps and banked curves you drive through. Drag one onto the world, or click it and then the place.'),
+      el('p', 'panel-hint', 'Loops, jumps, tunnels, drawbridges and banked curves you drive through. Drag one onto the world, or click it and then the place.'),
       toggle({ label: 'Join it to the road', note: 'It stands on the nearest road, facing along it, with both ends joined. Off, it stands where you click with its ends open.', value: this.snapToRoad, onChange: (on) => { this.snapToRoad = on; this.onChange() } }),
     )
     const palette = el('div', 'palette')
@@ -919,6 +919,7 @@ export class StuntMode {
     const around = el('div', 'panel-actions')
     around.append(
       button({ label: 'Turn round', icon: 'arrow-path', small: true, title: 'Face the other way: the usual cure when the way in doubles back', onClick: () => this.edit(f, () => { f.yaw_deg = ((f.yaw_deg + 360) % 360) - 180; this.lastYaw = f.yaw_deg }, true) }),
+      button({ label: 'Mirror', small: true, title: 'A bend to the left becomes one to the right', onClick: () => this.edit(f, () => { if (f.flip) delete f.flip; else f.flip = true }, true) }),
       button({ label: 'Swap the ends', small: true, title: 'Drive it the other way', onClick: () => this.edit(f, () => { const e = endsOf(f); setEnd(f, 'entry', e.exit); setEnd(f, 'exit', e.entry) }, true) }),
     )
     det.append(around)

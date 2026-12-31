@@ -134,7 +134,7 @@ fn one_by_rule_is_driven_over() {
     let mut f = None;
     // (from some way off, and from more than one side: which of a square's loops it is has to do with the woods at all of them)
     for i in 0..2400 { if i % 300 == 0 { let (y, x) = (f64::from(i / 300) * std::f64::consts::FRAC_PI_4).sin_cos(); g.world.place(about[0] + x * 450.0, -about[1] - y * 450.0, 0.0) } g.frame(DT); f = g.world.stunts().and_then(|s| s.list.iter().find(|f| far(f) < 60.0 && s.stands(&f.id)).cloned()); if f.is_some() { break } }
-    let f = f.expect("nothing stands there");
+    let f = f.unwrap_or_else(|| { let mut l: Vec<_> = g.world.stunts().map_or(vec![], |s| s.list.iter().map(|f| (far(f) as i64, f.piece.clone(), f.at[0] as i64, f.at[1] as i64)).collect()); l.sort(); panic!("nothing stands there; near are {:?}", &l[..l.len().min(24)]) });
     let (s, c) = f.yaw.to_radians().sin_cos();
     let on = |d: f64, side: f64| [f.at[0] + c * d + s * side, f.at[1] + s * d - c * side];
     let start = on(-75.0, 0.0);
@@ -143,20 +143,24 @@ fn one_by_rule_is_driven_over() {
     let base = g.world.here()[1];
     println!("{} at {:.0} {:.0}, {:?}", f.name, f.at[0], f.at[1], g.world.said);
     if f.lies {
-        let mut high = f64::MIN;
+        // (at 120 km/h, and braked behind it: how the road goes on from there is not what this is about)
+        let (mut high, mut past, half) = (f64::MIN, false, piedmont::engine::stunts::size(&f.piece).unwrap()[0] / 2.0);
         for i in 0..720 {
-            g.world.hands = Some(piedmont::engine::car::Controls { throttle: if i < 330 { 1.0 } else { 0.0 }, brake: if i < 330 { 0.0 } else { 0.5 }, ..Default::default() });
+            let slow = g.world.car.as_ref().unwrap().state.speed < 34.0;
+            g.world.hands = Some(piedmont::engine::car::Controls { throttle: if slow && !past { 1.0 } else { 0.0 }, brake: if past { 0.6 } else { 0.0 }, ..Default::default() });
             g.frame(DT);
             let p = g.world.here();
             let along = (p[0] - f.at[0]) * c + (-p[2] - f.at[1]) * s;
             let ground = g.world.ground(p[0], p[2]).unwrap_or(p[1]);
             high = high.max(p[1] - ground);
+            past |= along > half;
+            if past && g.world.car.as_ref().unwrap().state.speed < 0.5 { break }
             if i % 40 == 0 { println!("  {:.1} s: {along:.0} m along, {:.1} m over the ground, {:.0} km/h", f64::from(i) / 60.0, p[1] - ground, g.world.car.as_ref().unwrap().state.speed * 3.6) }
         }
         let up = piedmont::engine::car::turn(g.world.car_pose().1, [0.0, 1.0, 0.0])[1];
         println!("  highest {high:.1} m, upright {up:.2}");
         // (waves are a metre high)
-        assert!(high > if f.piece == "waves" { 0.8 } else { 2.0 } && up > 0.8);
+        assert!(past && high > match &*f.piece { "waves" => 0.8, "tunnel" => 0.0, _ => 2.0 } && up > 0.8);
         g.world.hands = None;
         g.world.place(start[0], -start[1], -f.yaw.to_radians());
         for _ in 0..120 { g.frame(DT); }
@@ -181,7 +185,8 @@ fn one_by_rule_is_driven_over() {
             if i % 60 == 0 { println!("  {} s: place {next} of {}, {:.0} m up, {:.0} km/h", i / 60, way.len(), p[2] - base, v * 3.6) }
         }
         println!("  highest {high:.0} m, upright {head:.2}, came to {next} of {}", way.len());
-        assert!(high > 28.0 && head < -0.8 && next + 3 > way.len());
+        // (the road one came from may be some metres higher than where it stands; a banked turn turns nobody over)
+        assert!(next + 3 > way.len() && if ["loop", "corkscrew"].contains(&&*f.piece) { high > 24.0 && head < -0.8 } else { head > 0.2 });
         g.world.hands = None;
     }
     let (gpu, _) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap();
