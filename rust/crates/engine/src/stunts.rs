@@ -54,7 +54,7 @@ fn less(a: V, b: V) -> V { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
 fn ease(lo: f64, hi: f64, v: f64) -> f64 { let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 
 /// the pieces there are, and how many cells each is long and wide
-pub const PIECES: [(&str, f64, f64); 19] = [("start", 1.0, 1.0), ("straight", 1.0, 1.0), ("ramp", 1.0, 1.0), ("rampDown", 1.0, 1.0), ("hump", 1.0, 1.0), ("jump", 2.0, 1.0), ("curve", 1.0, 1.0), ("curve2", 2.0, 2.0), ("bank2", 4.0, 4.0), ("bank6", 6.0, 6.0), ("cross", 1.0, 1.0), ("loop", 2.0, 2.0), ("drawbridge", 1.0, 1.0), ("corkscrew", 4.0, 1.0), ("split", 2.0, 2.0), ("join", 2.0, 2.0), ("tunnel1", 1.0, 1.0), ("tunnel", 2.0, 1.0), ("tunnel2", 2.0, 2.0)];
+pub const PIECES: [(&str, f64, f64); 21] = [("waves", 2.0, 1.0), ("table", 2.0, 1.0), ("start", 1.0, 1.0), ("straight", 1.0, 1.0), ("ramp", 1.0, 1.0), ("rampDown", 1.0, 1.0), ("hump", 1.0, 1.0), ("jump", 2.0, 1.0), ("curve", 1.0, 1.0), ("curve2", 2.0, 2.0), ("bank2", 4.0, 4.0), ("bank6", 6.0, 6.0), ("cross", 1.0, 1.0), ("loop", 2.0, 2.0), ("drawbridge", 1.0, 1.0), ("corkscrew", 4.0, 1.0), ("split", 2.0, 2.0), ("join", 2.0, 2.0), ("tunnel1", 1.0, 1.0), ("tunnel", 2.0, 1.0), ("tunnel2", 2.0, 2.0)];
 /// how long a loop's round is, seen from the side, and how steep it is after so many metres of it, rad
 const ROUND: f64 = TAU * LOOP + RISE;
 fn steep(s: f64) -> f64 {
@@ -85,6 +85,9 @@ pub fn lane(piece: &str, t: f64) -> (V, V) {
         "ramp" => ([t * CELL, LEVEL * ease(0.0, 1.0, t), h], UP),
         "rampDown" => ([t * CELL, LEVEL * (1.0 - ease(0.0, 1.0, t)), h], UP),
         "hump" => ([t * CELL, 3.5 * (PI * t).sin().powi(2), h], UP),
+        // three low ones after each other, and one with a flat top
+        "waves" => ([t * 2.0 * CELL, (3.0 * PI * t).sin().powi(2), h], UP),
+        "table" => ([t * 2.0 * CELL, 3.2 * (ease(0.0, 0.32, t) - ease(0.68, 1.0, t)), h], UP),
         // still rising when it ends at 30 %; the line through the gap is only a guide
         "jump" => ([t * 2.0 * CELL, if t < 0.3 { ease(0.05, 0.42, t) * 3.6 } else if t < 0.7 { 3.0 * (1.0 - ease(0.3, 0.7, t)) } else { 0.0 }, h], UP),
         "curve" => arc(h),

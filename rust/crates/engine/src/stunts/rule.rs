@@ -1,5 +1,5 @@
 //! Stunts by rule, for a map that nobody has put any on: a jump or a hump now and then on a long, straight, wide road with
-//! no house beside it, and a loop in a field beside one or in a large car park. `spots` is a function from what lies on a
+//! no house beside it, and a loop or a corkscrew in a field beside one or in a large car park. `spots` is a function from what lies on a
 //! square of the map to places there is room at, each with its fixture as a stunts.json has it, so that a bake, a plugin or
 //! a game can ask for others. What each place has comes from where it is: the same ones are in the same places every time.
 use crate::{files::breath, lots::{hash, Lot}, plan::{Plan, Road}};
@@ -10,12 +10,12 @@ type P = [f64; 2];
 /// Which rule this is: one more whenever anything here, or `judge` beside it, takes other places than it did. A list that was
 /// made by another is not used.
 pub const VERSION: u32 = 2;
-/// `house`: m to the nearest one, `lot`: the same in a car park; `wide`: m from the middle of a road to its edge at least,
+/// `house`: m to the nearest one, `clear`: the same of a jump on a road, `near`: and of what is low, `lot`: the same in a car park; `wide`: m from the middle of a road to its edge at least,
 /// where one lies on it, and `beside`: where one stands in the field next to it;
 /// `most`: on a square, of what lies on a road or in a car park and of loops, and `apart`: m from one to the next on the same
 #[derive(Clone, Copy, Debug)]
-pub struct Rule { pub house: f64, pub lot: f64, pub wide: f64, pub beside: f64, pub most: [usize; 2], pub apart: f64 }
-impl Default for Rule { fn default() -> Self { Rule { house: 45.0, lot: 20.0, wide: 5.0, beside: 3.2, most: [1, 1], apart: 160.0 } } }
+pub struct Rule { pub house: f64, pub clear: f64, pub near: f64, pub lot: f64, pub wide: f64, pub beside: f64, pub most: [usize; 2], pub apart: f64 }
+impl Default for Rule { fn default() -> Self { Rule { house: 45.0, clear: 30.0, near: 13.0, lot: 20.0, wide: 3.8, beside: 3.2, most: [5, 3], apart: 130.0 } } }
 /// Room for one. `at`: its middle, east and south; `feet`: places under it, whose ground is looked at before it is taken;
 /// `lies`: it goes along with the ground, which has only to be even, and does not stand level
 #[derive(Clone, Debug, PartialEq)]
@@ -69,7 +69,7 @@ impl Rule {
     /// is nothing there that one would not have in the way? `own`: the road it is on or beside, `road` m from others
     fn free(&self, plan: &Plan, p: P, own: usize, road: f64, house: f64) -> bool {
         let [x, z] = p;
-        plan.roads.edge_in(x, z, road, |w| w != own).is_none() && plan.paths.edge_in(x, z, 7.0, |_| true).is_none() && plan.trails.edge_in(x, z, 8.0, |_| true).is_none() && plan.decks.over(x, z, 8.0).next().is_none() && !plan.inside(x, z, house)
+        plan.roads.edge_in(x, z, road, |w| w != own).is_none() && plan.paths.edge_in(x, z, crate::stunts::HALF + 1.0, |_| true).is_none() && plan.trails.edge_in(x, z, 8.0, |_| true).is_none() && plan.decks.over(x, z, 8.0).next().is_none() && !plan.inside(x, z, house)
     }
     /// no pylon and no wire near what is as high as a loop
     fn sky(&self, plan: &Plan, p: P) -> bool {
@@ -79,30 +79,47 @@ impl Rule {
     /// what there is room for on a road, or right of it, for one who comes to `s` that way
     fn road(&self, plan: &Plan, i: usize, l: &Line, s: f64, back: bool, out: &mut Vec<Spot>) {
         let r = &plan.roads[i];
-        let (from, to) = (s - BEFORE, s + 80.0 + AFTER);
-        let Some(d) = l.straight(s, s + 80.0, 0.6).filter(|_| l.straight(from, to, 5.0).is_some()) else { return };
+        let Some(d) = l.straight(s, s + 80.0, 0.6) else { return };
         // (one who comes the other way has it all the other way round)
         let (p, d) = if back { (l.at(s + 80.0), d.map(|v| -v)) } else { (l.at(s), d) };
         let of = |what: &str, by: &str| if r.name.is_empty() { what.to_string() } else { format!("{what} {by} {}", r.name) };
         let mid = go(p, d, 40.0, 0.0);
         let luck = hash(&format!("stunt:{:.0},{:.0},{back}", mid[0], mid[1]));
         if r.half >= self.wide && !back == (hash(&format!("way:{:.0},{:.0}", mid[0], mid[1])) < 0.5 || !r.two_way) {
-            let (piece, long) = if luck < 0.35 { ("hump", 40.0) } else { ("jump", 80.0) };
-            if (0..=5).all(|k| self.free(plan, go(p, d, long * f64::from(k) / 5.0, 0.0), i, 14.0, self.house)) {
+            // which it is, how long, how much road there has to be before and after it, and how far off the houses: nobody flies off
+            // the low ones at what is driven in a street, so they have room there too
+            const LOW: [f64; 2] = [45.0, 35.0];
+            let all = [("hump", "Hump", 40.0, LOW, self.near), ("waves", "Waves", 80.0, LOW, self.near), ("table", "Table", 80.0, LOW, self.near), ("jump", "Jump", 80.0, [BEFORE, AFTER], self.clear)];
+            let first = ((luck * 4.0) as usize).min(3);
+            // (where there is no room for the one it is to be, the next that fits)
+            let fits = (0..4).map(|k| all[(first + k) % 4]).find(|(_, _, long, [before, after], house)| {
+                let (a, z) = if back { (s + 80.0 + before, s + 80.0 - long - after) } else { (s - before, s + long + after) };
+                a.min(z) >= 0.0 && a.max(z) <= l.long() && l.straight(a.min(z), a.max(z), 5.0).is_some() && (0..=5).all(|k| self.free(plan, go(p, d, long * f64::from(k) / 5.0, 0.0), i, 14.0, *house))
+            });
+            if let Some((piece, called, long, ..)) = fits {
                 let at = go(p, d, long / 2.0, 0.0);
-                out.push(Spot { luck: 0.1 + luck, at, lies: true, feet: (0..=8).map(|k| go(p, d, long * f64::from(k) / 8.0, 0.0)).collect(), made: one(piece, of(if piece == "hump" { "Hump" } else { "Jump" }, "on"), at, d, json!({ "lies": true })) })
+                out.push(Spot { luck: 0.1 + luck, at, lies: true, feet: (0..=8).map(|k| go(p, d, long * f64::from(k) / 8.0, 0.0)).collect(), made: one(piece, of(called, "on"), at, d, json!({ "lies": true })) })
             }
         }
+        if s < BEFORE || s + 80.0 + AFTER > l.long() || l.straight(s - BEFORE, s + 80.0 + AFTER, 5.0).is_none() { return }
         // a loop leads to the left: into it from 44 m beside the road, and out of it at 24
         if !r.two_way && back { return }
-        let at = go(p, d, 40.0, 34.0);
-        if !self.sky(plan, at) { return }
-        for k in 0..=12 { for right in [12.0, 34.0, 60.0] { let q = go(p, d, -90.0 + 20.0 * f64::from(k), right); if !self.free(plan, q, i, 10.0, self.house) || plan.parked(q[0], q[1]) { return } } }
-        let lane = (r.half / 2.0).min(2.0);
-        // (the road may bend a little on the way there: the curves begin and end on it)
-        let on = |m: f64| { let m = if back { s + 80.0 - m } else { s + m }; let (a, b) = (l.at(m - 5.0), l.at(m + 5.0)); let n = (b[0] - a[0]).long(b[1] - a[1]).max(1e-9) * if back { -1.0 } else { 1.0 }; let d = [(b[0] - a[0]) / n, (b[1] - a[1]) / n]; end(go(l.at(m), d, 0.0, lane), d) };
-        let ends = json!({ "entry": on(-BEFORE), "exit": on(80.0 + AFTER) });
-        out.push(Spot { luck: luck * 0.35, at, lies: false, feet: (0..=4).flat_map(|k| [54.0, 34.0, 14.0].map(|r| go(p, d, 20.0 * f64::from(k), r))).collect(), made: one("loop", of("Loop", "by"), at, d, ends) })
+        // (or a corkscrew, where the road is straight for so long; that comes out where it goes in. Whoever chooses has both to choose from.)
+        let more = if back { s - 80.0 } else { s + 160.0 };
+        let room = if back { more > AFTER } else { more < l.long() - AFTER } && l.straight(s.min(more), (s + 80.0).max(more), 5.0).is_some();
+        for (long, cork) in [(80.0, false), (160.0, true)] {
+            if cork && !room { continue }
+            let at = go(p, d, long / 2.0, 34.0);
+            if !self.sky(plan, at) { continue }
+            let free = (0..=(long / 20.0) as i32 + 8).all(|k| [12.0, 34.0, 60.0].iter().all(|right| { let q = go(p, d, -90.0 + 20.0 * f64::from(k), *right); self.free(plan, q, i, 10.0, self.house) && !plan.parked(q[0], q[1]) }));
+            if !free { continue }
+            let lane = (r.half / 2.0).min(2.0);
+            // (the road may bend a little on the way there: the curves begin and end on it)
+            let on = |m: f64| { let m = if back { s + 80.0 - m } else { s + m }; let (a, b) = (l.at(m - 5.0), l.at(m + 5.0)); let n = (b[0] - a[0]).long(b[1] - a[1]).max(1e-9) * if back { -1.0 } else { 1.0 }; let d = [(b[0] - a[0]) / n, (b[1] - a[1]) / n]; end(go(l.at(m), d, 0.0, lane), d) };
+            let ends = json!({ "entry": on(-BEFORE), "exit": on(long + AFTER) });
+            let (piece, called) = if cork { ("corkscrew", "Corkscrew") } else { ("loop", "Loop") };
+            out.push(Spot { luck: luck * 0.35, at, lies: false, feet: (0..=(long / 20.0) as i32).flat_map(|k| [54.0, 34.0, 14.0].map(|r| go(p, d, 20.0 * f64::from(k), r))).collect(), made: one(piece, of(called, "by"), at, d, ends) })
+        }
     }
     /// a loop in a car park, or else a jump, or a hump in a small one, with room to come to it and to go on
     async fn lot(&self, plan: &Plan, l: &Lot, out: &mut Vec<Spot>) {
@@ -138,16 +155,27 @@ pub async fn spots(plan: &Plan, lo: P, hi: P, rule: Rule) -> Vec<Spot> {
     let mut out = vec![];
     for (i, r) in plan.roads.iter().enumerate().filter(|r| quiet(r.1, &rule)) {
         let l = Line::of(&r.line);
-        let mut s = BEFORE + 10.0;
-        while s + 80.0 + AFTER < l.long() { let p = l.at(s + 40.0); if (0..2).all(|k| p[k] > lo[k] && p[k] < hi[k]) { for back in [false, true] { rule.road(plan, i, &l, s, back, &mut out) } breath().await } s += STEP }
+        let mut s = 50.0;
+        while s + 80.0 + 35.0 < l.long() { let p = l.at(s + 40.0); if (0..2).all(|k| p[k] > lo[k] && p[k] < hi[k]) { for back in [false, true] { rule.road(plan, i, &l, s, back, &mut out) } breath().await } s += STEP }
     }
     // (a car park is looked at from the square its middle is on)
     for l in plan.lots.iter().filter(|l| (0..2).all(|k| { let m = (l.lo[k] + l.hi[k]) / 2.0; m >= lo[k] && m < hi[k] })) { rule.lot(plan, l, &mut out).await }
     out.retain(|s| (0..2).all(|k| s.at[k] > lo[k] + EDGE && s.at[k] < hi[k] - EDGE));
-    out.sort_by(|a, b| b.lies.cmp(&a.lies).then(a.luck.total_cmp(&b.luck)));
-    let mut had = std::collections::BTreeMap::new();
-    out.retain(|s| { let n = had.entry(s.made["piece"].to_string()).or_insert(0); *n += 1; *n <= KEPT });
+    out.sort_by(|a, b| a.luck.total_cmp(&b.luck));
+    // (what is low is looked at first and has room nearly everywhere: it keeps off the few places the large ones may have, and off their ways in and out)
+    let (low, large): (Vec<Spot>, Vec<Spot>) = out.into_iter().partition(|s| s.lies);
+    let large = in_turn(large);
+    let kept: Vec<P> = large.iter().take(rule.most[1] * 2).map(|s| s.at).collect();
+    let mut out = in_turn(low.into_iter().filter(|s| kept.iter().all(|p| (p[0] - s.at[0]).long(p[1] - s.at[1]) > 190.0)).collect());
+    out.extend(large);
     out
+}
+/// The first of every kind, then the second of each: whoever takes a few takes different ones. `of`: by luck
+fn in_turn(of: Vec<Spot>) -> Vec<Spot> {
+    let mut had = std::collections::BTreeMap::new();
+    let mut out: Vec<(usize, Spot)> = of.into_iter().map(|s| { let n = had.entry(s.made["piece"].to_string()).or_insert(0); *n += 1; (*n, s) }).filter(|s| s.0 <= KEPT).collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.luck.total_cmp(&b.1.luck)));
+    out.into_iter().map(|s| s.1).collect()
 }
 
 /// Is the ground under a spot good for it? None: it is not known yet.
@@ -170,18 +198,21 @@ mod tests {
     fn only_where_there_is_room() {
         let all = find(&json!({ "branches": [road("secondary", 2)] }));
         let has = |all: &[Spot], p: &str| all.iter().any(|s| s.made["piece"] == p);
-        assert!(has(&all, "loop") && has(&all, "jump"));
+        for p in ["loop", "corkscrew", "jump", "hump", "waves", "table"] { assert!(has(&all, p), "no {p}") }
+        // the first few are of every kind
+        assert!((0..4).all(|i| (0..i).all(|k| all[i].made["piece"] != all[k].made["piece"])));
         assert_eq!(all, find(&json!({ "branches": [road("secondary", 2)] })));
         // every one is a fixture as a file has them; and a loop is right of whoever comes to it, and does not touch the road
         for s in &all {
             let f = Fixture::read(&s.made).unwrap();
             assert!(s.made["name"].as_str().unwrap().ends_with("Long Road") && (f.at[0] - s.at[0]).abs() < 0.01 && (f.at[1] + s.at[1]).abs() < 0.01);
-            if f.piece == "loop" { let q = f.path(64, 0.0); assert!(q.iter().all(|p| p.at[1].abs() > 13.9), "{f:?}"); let to = if f.yaw.abs() < 1.0 { -1.0 } else { 1.0 }; assert!(f.at[1] * to > 0.0) }
+            if !s.lies { let q = f.path(64, 0.0); assert!(q.iter().all(|p| p.at[1].abs() > 13.9), "{f:?}"); let to = if f.yaw.abs() < 1.0 { -1.0 } else { 1.0 }; assert!(f.at[1] * to > 0.0) }
         }
-        // none on a motorway, on a narrow street, or before houses
-        assert!(find(&json!({ "branches": [road("motorway", 3)] })).is_empty() && find(&json!({ "branches": [road("residential", 2)] })).is_empty());
+        // none on a motorway or on a narrow street, and before houses only what nobody flies off
+        assert!(find(&json!({ "branches": [road("motorway", 3)] })).is_empty() && find(&json!({ "branches": [road("residential", 1)] })).is_empty());
         let row: Vec<Value> = (-16..16).map(|i| house(f64::from(i) * 50.0, 25.0)).collect();
-        assert!(find(&json!({ "branches": [road("secondary", 2)], "buildings": row })).is_empty());
+        let some = find(&json!({ "branches": [road("secondary", 2)], "buildings": row }));
+        assert!(has(&some, "hump") && !has(&some, "jump") && !has(&some, "loop") && !has(&some, "corkscrew"));
         // houses on one side alone leave no room for a jump, and none for a loop on the other: none is nearer than 45 m
         let far: Vec<Value> = (-16..16).map(|i| house(f64::from(i) * 50.0, 58.0)).collect();
         let some = find(&json!({ "branches": [road("secondary", 2)], "buildings": far }));

@@ -125,6 +125,8 @@ fn courses() -> Vec<(&'static str, Vec<Value>, Vec<f64>)> {
         ("flat", vec![piece("a", "straight", 1000.0, 500.0), piece("b", "straight", 1040.0, 500.0)], vec![15.0, 25.0, 40.0]),
         ("ramps", vec![piece("a", "ramp", 1000.0, 500.0), piece("b", "rampDown", 1040.0, 500.0)], vec![15.0, 20.0, 25.0, 32.0]),
         ("hump", vec![piece("a", "hump", 1000.0, 500.0)], vec![12.0, 18.0, 25.0, 32.0]),
+        ("waves", vec![piece("a", "waves", 1000.0, 500.0)], vec![12.0, 18.0, 25.0, 32.0]),
+        ("table", vec![piece("a", "table", 1000.0, 500.0)], vec![12.0, 18.0, 25.0, 32.0]),
         ("jump", vec![piece("a", "jump", 1000.0, 500.0)], vec![15.0, 20.0, 25.0, 32.0]),
         ("loop", vec![piece("a", "loop", 1000.0, 500.0)], vec![28.0, 32.0, 38.0, 46.0, 54.0]),
         ("corkscrew", vec![piece("a", "corkscrew", 1000.0, 500.0)], vec![28.0, 34.0, 42.0]),

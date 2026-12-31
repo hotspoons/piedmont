@@ -85,7 +85,7 @@ pub struct Mark { pub at: [f64; 2], pub kind: Kind, /** of a stunt, or of what o
 pub const LILAC: u32 = 0xc3a6ff;
 /// What a piece of a stunt is on the map: its picture, and what the legend calls it. None: it is only road between two of them.
 pub fn stunt(piece: &str) -> Option<(&'static str, &'static str)> {
-    Some(match piece { "loop" => ("loop", "Loop"), "corkscrew" => ("corkscrew", "Corkscrew"), "jump" => ("jump", "Jump"), "ramp" | "rampDown" => ("ramp", "Ramp"), "hump" => ("hump", "Hump"), "bank2" | "bank6" => ("banked", "Banked curve"), "drawbridge" => ("drawbridge", "Drawbridge"), "tunnel1" | "tunnel" | "tunnel2" => ("tunnel", "Tunnel"), _ => return None })
+    Some(match piece { "loop" => ("loop", "Loop"), "corkscrew" => ("corkscrew", "Corkscrew"), "jump" => ("jump", "Jump"), "ramp" | "rampDown" | "table" => ("ramp", "Ramp"), "hump" | "waves" => ("hump", "Hump"), "bank2" | "bank6" => ("banked", "Banked curve"), "drawbridge" => ("drawbridge", "Drawbridge"), "tunnel1" | "tunnel" | "tunnel2" => ("tunnel", "Tunnel"), _ => return None })
 }
 /// where and which way the player goes
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
