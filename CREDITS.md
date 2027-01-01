@@ -171,13 +171,13 @@ from written descriptions (`pipelines/sounds/slots.json`) with
 version 1. Its code and weights are under the Apache License 2.0, which covers the model and puts
 no terms on what is made with it. They were chosen with the help of
 [CLAP](https://huggingface.co/laion/clap-htsat-unfused) by LAION, Apache 2.0. Neither model is shipped.
+The crashes, guns, explosions and missile launch are among the model's clips.
 
-The tires on dry road are cut from Rich Siomporas's own recordings, which he is glad to share. The
-rest are cut by `pipelines/sounds/build.py` from recordings that are all CC0 (public domain
-dedication); the cuts are CC0 too. None of them requires attribution and it is
-given anyway. The per-file provenance is generated into
-`apps/game/public/sounds/CREDITS.md` from `pipelines/sounds/sources.json`. The clips under `old/` there
-are the model's tires that these recordings replaced; the game does not play them.
+The tires on dry road are cut from Rich Siomporas's own recordings, which he is glad to share.
+The per-file provenance is generated into `apps/game/public/sounds/CREDITS.md`. The clips under
+`old/` there are the model's tires that these recordings replaced; the game does not play them.
+The bank used to ship CC0 cuts of the crashes, guns, explosions and missile launch; those sources
+are listed so the earlier bank can still be accounted for, and the game no longer plays them.
 
 | source | author | licence |
 | --- | --- | --- |
@@ -205,7 +205,7 @@ served with them. No font is sold by itself or renamed.
 ## Made here
 
 - **All game code**: the game, its editors, the bake, the services and the pipelines.
-- **The engine sound** is synthesised (engine-sim, above); the effects are recordings — see
-  **Sounds**.
+- **The engine sound** is synthesised (engine-sim, above); the effects are the model's clips and
+  the owner's tire recordings — see **Sounds**.
 - **Every road surface, sky and terrain texture the game draws** is procedural or derived from the
   public data above, written as shaders and bake steps.

@@ -80,4 +80,5 @@ One line for each feature. Updated 31 December 2026. How the later work is meant
 | Realistic handling and reference cars | Planned |
 | Craters and damage to buildings | Planned |
 | Maps joined at their borders | Started |
+| The radio tower at Patuxent River Road and MD 450, gone: first a huge tree, then the tower, now nothing | Open |
 | Multiplayer, VR, steering wheels with force feedback, trains, new characters | Ideas: [dev/wishlist.md](dev/wishlist.md) |

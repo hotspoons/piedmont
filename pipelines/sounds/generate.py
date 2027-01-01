@@ -3,8 +3,9 @@
     SOUND_MODEL_URL=https://your-server pipelines/sounds/.venv/bin/python -I pipelines/sounds/generate.py [slot ...]
 
 Asks for every take that slots.json lists and .cache/model/ does not have yet, two at a time. The server
-is any that answers POST /v1/audio/speech with a wav for {model, ambient_sound, duration_seconds}, the way
-vLLM-Omni serves MOSS-SoundEffect. Its address comes from SOUND_MODEL_URL or from pipelines/sounds/.env.local
+is any that lists its models at GET /v1/models and answers POST /v1/audio/speech with a wav for
+{model, ambient_sound, duration_seconds}, the way vLLM-Omni serves MOSS-SoundEffect. The model id comes
+from that list. Its address comes from SOUND_MODEL_URL or from pipelines/sounds/.env.local
 (ignored by git) and is written nowhere else. The model has no seed that holds, so the same question gives
 another sound each time: the cache is what makes a build repeatable, and a take is never asked for twice.
 Only the descriptions in slots.json are sent.
@@ -25,6 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CACHE = HERE / '.cache' / 'model'
 MODEL = 'moss-soundeffect'
+_model: str | None = None
 
 
 def slots() -> dict:
@@ -38,9 +40,34 @@ def takes(slot: str, s: dict) -> list[dict]:
         p = {'text': p} if isinstance(p, str) else p
         for n in range(p.get('takes', s.get('takes', 3))):
             seconds = p.get('seconds', s.get('seconds', 10))
-            key = hashlib.sha256(f'{MODEL}|{p["text"]}|{seconds}|{n}'.encode()).hexdigest()[:20]
+            key = hashlib.sha256(f'{model_id()}|{p["text"]}|{seconds}|{n}'.encode()).hexdigest()[:20]
             out.append({'slot': slot, 'prompt': p['text'], 'seconds': seconds, 'level': p.get('level'), 'id': f'p{i}t{n}', 'path': CACHE / f'{key}.wav'})
     return out
+
+
+def model_id() -> str:
+    """The sound-effect model the server lists at GET /v1/models; that id is what POST /v1/audio/speech is given."""
+    global _model
+    if _model:
+        return _model
+    if not setting('SOUND_MODEL_URL'):
+        _model = MODEL
+        return _model
+    try:
+        req = urllib.request.Request(setting('SOUND_MODEL_URL') + '/v1/models')
+        with urllib.request.urlopen(req, timeout=30, context=context()) as a:
+            ids = [m['id'] for m in json.loads(a.read())['data']]
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, KeyError, TypeError):
+        _model = MODEL  # bank.py only needs the cache key; generate.py will fail later if the server is gone
+        return _model
+    if MODEL in ids:
+        _model = MODEL
+    else:
+        hit = [i for i in ids if 'sound' in i.lower() or 'moss' in i.lower()]
+        if len(hit) != 1:
+            raise SystemExit(f'no sound-effect model in {ids}')
+        _model = hit[0]
+    return _model
 
 
 def setting(name: str) -> str:
@@ -62,7 +89,7 @@ def context() -> ssl.SSLContext:
 
 
 def ask(t: dict) -> str:
-    body = json.dumps({'model': MODEL, 'input': '', 'ambient_sound': t['prompt'], 'duration_seconds': t['seconds'], 'response_format': 'wav'}).encode()
+    body = json.dumps({'model': model_id(), 'input': '', 'ambient_sound': t['prompt'], 'duration_seconds': t['seconds'], 'response_format': 'wav'}).encode()
     wait = 4.0
     for attempt in range(6):
         try:
@@ -95,7 +122,7 @@ def main(names: list[str]) -> int:
         return 0
     if not setting('SOUND_MODEL_URL'):
         raise SystemExit(f'{len(want)} takes to make and no SOUND_MODEL_URL (see README.md)')
-    print(f'{len(want)} takes to make')
+    print(f'{len(want)} takes to make with {model_id()}')
     bad = 0
     with cf.ThreadPoolExecutor(2) as pool:
         for t, how in zip(want, pool.map(ask, want)):

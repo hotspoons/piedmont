@@ -777,6 +777,9 @@ def _export_tiles_serial(site_dir: Path, web: Path, frame, mask_shapes: list, vi
         bx1, by1 = bx0 + TILE_M, by0 + TILE_M
         entry: dict = {"x": tx, "y": ty}
         parts: dict[str, bytes] = {}
+        pack_p = tdir / f"{tx}_{ty}.pack"
+        jpg_p = tdir / f"{tx}_{ty}.naip.jpg"
+        reuse = pack_p.exists() and pack_p.stat().st_size > 0 and jpg_p.exists() and jpg_p.stat().st_size > 0
         if dem_ds is not None:
             win = rasterio.windows.from_bounds(bx0, by0, bx1, by1, transform=dem_ds.transform)
             z = dem_ds.read(1, window=win, out_shape=(n // 2, n // 2), resampling=Resampling.average, boundless=True, fill_value=-9999).astype(np.float32)
@@ -789,28 +792,32 @@ def _export_tiles_serial(site_dir: Path, web: Path, frame, mask_shapes: list, vi
                 continue
             z = _fill(z, -9999)
             rgb, zmin, scale = _encode_height(z)
-            buf = io.BytesIO()
-            Image.fromarray(rgb, "RGB").save(buf, "PNG", optimize=True)
-            parts["dem.png"] = buf.getvalue()
+            if not reuse:
+                buf = io.BytesIO()
+                Image.fromarray(rgb, "RGB").save(buf, "PNG", optimize=True)
+                parts["dem.png"] = buf.getvalue()
             entry["dem"] = {"zmin": zmin, "zscale": scale}
         # A world bake may have NO lidar canopy at all -- the point cloud is road-local now, and
         # the global model covers the whole rectangle. Where there is no lidar CHM, the global one
         # is not a fill, it IS the canopy.
         if chm_ds is None and gchm_ds is not None:
-            wg = rasterio.windows.from_bounds(bx0, by0, bx1, by1, transform=gchm_ds.transform)
-            c = gchm_ds.read(1, window=wg, out_shape=(n // 2, n // 2), resampling=Resampling.average, boundless=True, fill_value=0).astype(np.float32)
-            c = np.clip(np.nan_to_num(c, nan=0.0), 0.0, 60.0)
-            canopy_filled += int(c.size)
-            if mask_shapes:
-                tr2 = from_origin(bx0, by1, 2.0, 2.0)
-                sub = [(g, 1) for g in mask_shapes if g.intersects(box(bx0, by0, bx1, by1))]
-                if sub:
-                    m = rasterize(sub, out_shape=c.shape, transform=tr2, fill=0, dtype=np.uint8).astype(bool)
-                    c[m] = 0.0
-            buf = io.BytesIO()
-            Image.fromarray(np.clip(np.round(c * 4), 0, 255).astype(np.uint8), "L").save(buf, "PNG", optimize=True)
-            parts["chm.png"] = buf.getvalue()
-            entry["chm"] = True
+            if reuse:
+                entry["chm"] = True
+            else:
+                wg = rasterio.windows.from_bounds(bx0, by0, bx1, by1, transform=gchm_ds.transform)
+                c = gchm_ds.read(1, window=wg, out_shape=(n // 2, n // 2), resampling=Resampling.average, boundless=True, fill_value=0).astype(np.float32)
+                c = np.clip(np.nan_to_num(c, nan=0.0), 0.0, 60.0)
+                canopy_filled += int(c.size)
+                if mask_shapes:
+                    tr2 = from_origin(bx0, by1, 2.0, 2.0)
+                    sub = [(g, 1) for g in mask_shapes if g.intersects(box(bx0, by0, bx1, by1))]
+                    if sub:
+                        m = rasterize(sub, out_shape=c.shape, transform=tr2, fill=0, dtype=np.uint8).astype(bool)
+                        c[m] = 0.0
+                buf = io.BytesIO()
+                Image.fromarray(np.clip(np.round(c * 4), 0, 255).astype(np.uint8), "L").save(buf, "PNG", optimize=True)
+                parts["chm.png"] = buf.getvalue()
+                entry["chm"] = True
         elif chm_ds is not None:
             win = rasterio.windows.from_bounds(bx0, by0, bx1, by1, transform=chm_ds.transform)
             c = chm_ds.read(1, window=win, out_shape=(n // 2, n // 2), resampling=Resampling.average, boundless=True, fill_value=0).astype(np.float32)
@@ -835,7 +842,9 @@ def _export_tiles_serial(site_dir: Path, web: Path, frame, mask_shapes: list, vi
             Image.fromarray(np.clip(np.round(c * 4), 0, 255).astype(np.uint8), "L").save(buf, "PNG", optimize=True)
             parts["chm.png"] = buf.getvalue()
             entry["chm"] = True
-        if naip_ds is not None:
+        if naip_ds is not None and reuse:
+            entry["naip"] = True
+        elif naip_ds is not None:
             win = rasterio.windows.from_bounds(bx0, by0, bx1, by1, transform=naip_ds.transform)
             # the tile at the source's own resolution (a 0.6 m NAIP gives 1668 px, a 1 m one 1000)
             nn = int(round(TILE_M / max(0.25, float(naip_ds.res[0])) / 4.0)) * 4
@@ -864,9 +873,12 @@ def _export_tiles_serial(site_dir: Path, web: Path, frame, mask_shapes: list, vi
             img = Image.merge("RGB", (r_.point(lambda v: min(255, int(v * 1.06))), g_, b_.point(lambda v: int(v * 0.9))))
             img.save(tdir / f"{tx}_{ty}.naip.jpg", quality=85, optimize=True)
             entry["naip"] = True
-        if not parts:
+        if reuse:
+            entry["pack"] = pack_p.stat().st_size
+        elif not parts:
             continue
-        entry["pack"] = write_pack(tdir / f"{tx}_{ty}.pack", parts, rev=rev)
+        else:
+            entry["pack"] = write_pack(tdir / f"{tx}_{ty}.pack", parts, rev=rev)
         # where this tile's corners actually are on the ellipsoid
         entry["geo"] = frame.control_lattice((bx0, by0, bx1, by1), 3)
         entries.append(entry)
@@ -1462,7 +1474,14 @@ def overview(site_dir: Path, web: Path, frame, mask_shapes: list, vivid) -> dict
                     print(f"  overview canopy: {int(nolidar.sum()):,} of {c.size:,} cells outside the lidar band took the global canopy", flush=True)
         if mask_shapes:
             tr = from_origin(bbox[0], bbox[3], OVERVIEW_DEM_M, OVERVIEW_DEM_M)
-            c[rasterize([(g, 1) for g in mask_shapes], out_shape=c.shape, transform=tr, fill=0, dtype=np.uint8).astype(bool)] = 0.0
+            # Rasterizing ~500k Beltway footprints in one call is what OOM-killed overview on an
+            # 11 GB machine after the 8 m canopy fill. Batches keep the mask without the spike.
+            mask = np.zeros(c.shape, dtype=bool)
+            step = 4000
+            for i in range(0, len(mask_shapes), step):
+                chunk = [(g, 1) for g in mask_shapes[i : i + step]]
+                mask |= rasterize(chunk, out_shape=c.shape, transform=tr, fill=0, dtype=np.uint8).astype(bool)
+            c[mask] = 0.0
         Image.fromarray(np.clip(np.round(c * 4), 0, 255).astype(np.uint8), "L").save(web / "chm_8m.png", optimize=True)
         layers["chm"] = {"file": "chm_8m.png", "res": OVERVIEW_DEM_M, "size": [w, h], "bbox": rel(bbox), "geo": frame.control_lattice(bbox), "scale": 0.25, "overview": True}
 
@@ -1470,7 +1489,7 @@ def overview(site_dir: Path, web: Path, frame, mask_shapes: list, vivid) -> dict
     if naip_p.exists():
         span = max(bbox[2] - bbox[0], bbox[3] - bbox[1])
         naip_res = max(1.0, round(span / OVERVIEW_MAX_PX, 1))
-        rgb, (w, h) = read(naip_p, naip_res, count=3)
+        rgb, (w, h) = _read_strips(naip_p, bbox, naip_res, 3, strips=1)
         # This is ONE mosaic of the whole site, so a gap in NAIP coverage is a black band right
         # across the ground rather than a single tile's edge — it must be filled the same way the
         # per-tile and pyramid paths fill theirs (`_fill_naip_blank`).

@@ -1,18 +1,14 @@
-"""The game's sound bank, cut from CC0 sources.
+"""The tires on dry road, cut from the owner's recordings.
 
     python3 -m venv pipelines/sounds/.venv && pipelines/sounds/.venv/bin/pip install soundfile numpy
-    pipelines/sounds/.venv/bin/python -I pipelines/sounds/build.py            # everything
-    pipelines/sounds/.venv/bin/python -I pipelines/sounds/build.py gun.fire   # one slot
+    pipelines/sounds/.venv/bin/python -I pipelines/sounds/build.py            # every tire slot
+    pipelines/sounds/.venv/bin/python -I pipelines/sounds/build.py tire.skid  # one slot
     pipelines/sounds/.venv/bin/python -I pipelines/sounds/build.py --list     # the slots and what feeds them
     pipelines/sounds/.venv/bin/python -I pipelines/sounds/build.py --spectrograms  # a PNG per slot in .cache, to look at the cuts
 
-Sources (pipelines/sounds/sources.json) are downloaded once into pipelines/sounds/.cache/ and cut into
-apps/game/public/sounds/<slot>/<name>.ogg (+ .mp3 for browsers without Vorbis), each mono,
-44.1 kHz, trimmed to its onset, peak-normalised to -1 dBFS, with a short fade either end. The
-manifest apps/game/public/sounds/bank.json lists every slot with its clips (file, duration,
-loop, relative gain); the game loads from the manifest, never from file names, and a vehicle or
-actor document overrides a slot with its own clips through the same shape. CREDITS.md is written
-from sources.json — add a source there, not here.
+The crashes, guns, explosions and missile launch used to be cut here from CC0 recordings; they are
+now made by generate.py and bank.py, like the rest of the effects. This script still writes those
+older cuts if asked, so a comparison can be rebuilt, but the shipped bank is the model's.
 
 THE SLOTS are named for what the game wants to say, not for what the file is: `gun.hit` is "a
 bullet landed on a car", wherever the recording came from. A slot's clips are variations the
@@ -622,11 +618,13 @@ def write_credits() -> None:
              'The slots whose `made` is `model` were made with [MOSS-SoundEffect](https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect) '
              '(OpenMOSS, version 1), whose code and weights are under the Apache License 2.0. That licence covers the model; it puts no '
              'terms on what the model makes, and its model card none either (read 2026-12-28). No recording was given to it: the clips '
-             'come from the descriptions in `pipelines/sounds/slots.json` alone. The project claims no rights in them beyond its own licence.', '',
+             'come from the descriptions in `pipelines/sounds/slots.json` alone. The project claims no rights in them beyond its own licence. '
+             'The crashes, guns, explosions and missile launch are among them.', '',
              '## Recordings', '',
-             'These are cut by `pipelines/sounds/build.py` from CC0 (public domain) recordings. The cuts are CC0 too, and attribution is '
-             'given because it is deserved. The tires on dry road, whose `made` is `own`, are cut from recordings Rich Siomporas made, and he is glad to share them. '
-             'The clips under `old/` were made by the model for the same slots; they are there to compare with; the game does not play them.', '']
+             'The tires on dry road, whose `made` is `own`, are cut from recordings Rich Siomporas made, and he is glad to share them. '
+             'The clips under `old/` were made by the model for the same slots; they are there to compare with; the game does not play them.', '',
+             'The bank used to ship CC0 cuts of the crashes, guns, explosions and missile launch. Those sources are listed so the '
+             'earlier bank can still be accounted for; the game no longer plays them.', '']
     for key, s in SOURCES.items():
         lines.append(f'- **{s["title"]}** — {s["author"]}, {s["licence"]}. <{s["url"]}>')
         for fid, f in s.get('files', {}).items():

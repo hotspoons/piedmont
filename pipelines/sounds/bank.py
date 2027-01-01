@@ -224,7 +224,7 @@ def write(slot: str, s: dict, keep: list[dict]) -> dict:
         clips.append({'file': f'{d.name}/{name}.ogg', 's': round(len(y) / c['sr'], 3), 'rms': round(float(np.sqrt((y ** 2).mean())), 4),
                       'peak': round(float(np.abs(y).max()), 3), 'lufs': round(M.loudness(y, c['sr'], s['kind'] == 'loop'), 1),
                       **({'level': c['level']} if c['level'] is not None else {})})
-    return {'desc': s['say'], **({'loop': True} if s['kind'] == 'loop' else {}), **({'ordered': True} if s.get('ordered') else {}), 'clips': clips}
+    return {'desc': s['say'], **({'loop': True} if s['kind'] == 'loop' else {}), **({'ordered': True} if s.get('ordered') else {}), **({'cycle': True} if s.get('cycle') else {}), 'clips': clips}
 
 
 def series(x: np.ndarray, sr: int, s: dict) -> np.ndarray:

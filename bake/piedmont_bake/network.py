@@ -1184,7 +1184,11 @@ def fetch_shard(site: dict, index: int, half_width: float, lidar_half_width: flo
     branches: list[dict] = []
     no_lidar: str | None = None
     if "lidar" in skip:
+        # Same as a whole-site fetch with lidar skipped: the DEM is already on disk, so the
+        # primary and the branches take their heights from it. Leaving `no_lidar` unset wrote
+        # empty branches and no profile, and the finalizer then reported the primary MISSING.
         meta = None
+        no_lidar = "lidar skipped"
     elif larea is None or larea.is_empty:
         # This block owns no part of the world and carries no streets: there is no point cloud to
         # read, and `snap_bbox(larea.bounds)` would be NaN. Fall through to the elevation model.

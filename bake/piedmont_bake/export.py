@@ -22,6 +22,8 @@ import os
 import json
 import math
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -48,6 +50,77 @@ from .geo import Frame
 # Rasters do NOT come through here: a raster is a regular grid on the UTM plane and in ENU that
 # grid is rotated, scaled and curved. They carry a geodetic control lattice instead
 # (Frame.control_lattice) and the viewer places each vertex from it.
+
+
+_OSM_FEATURES: dict[str, list] = {}
+
+
+def _manifest_child(site_dir: Path, web: Path, stage: str) -> None:
+    """Run a manifest pass in a fresh interpreter so the parent can drop `out` first."""
+    script = (
+        "import json,sys\n"
+        "from pathlib import Path\n"
+        "from piedmont_bake.geo import Frame\n"
+        "site_dir=Path(sys.argv[1]); web=Path(sys.argv[2]); stage=sys.argv[3]\n"
+        "site=json.loads((site_dir/'site.json').read_text())\n"
+        "frame=Frame(site['frame']['epsg'], tuple(site['frame']['origin']))\n"
+        "p=web/'manifest.partial.json'\n"
+        "out=json.loads(p.read_text())\n"
+        "if stage=='cross':\n"
+        "    from piedmont_bake import intersections\n"
+        "    intersections.merge_into(out, site_dir, frame)\n"
+        "elif stage=='walks':\n"
+        "    from piedmont_bake import walkways\n"
+        "    walkways.merge_into(out, site_dir, frame)\n"
+        "p.write_text(json.dumps(out, separators=(',', ':')))\n"
+    )
+    subprocess.check_call([sys.executable, "-c", script, str(site_dir), str(web), stage])
+
+
+def _drop_out(out: dict, web: Path) -> None:
+    (web / "manifest.partial.json").write_text(json.dumps(out, separators=(",", ":")))
+
+
+def _load_out(web: Path) -> dict:
+    return json.loads((web / "manifest.partial.json").read_text())
+
+
+def _walker_child(site_dir: Path, kind: str):
+    """Run one OSM walker in a fresh interpreter. The parent is already near 6 GB after signals,
+    and parking in-process is what the 11 GB machine killed."""
+    dest = site_dir / f"walker.{kind}.json"
+    if dest.exists() and dest.stat().st_size > 2:
+        data = json.loads(dest.read_text())
+        print(f"  export  reused {dest.name} ({len(data) if isinstance(data, list) else 'ok'})", flush=True)
+        return data
+    script = (
+        "import json,sys\n"
+        "from pathlib import Path\n"
+        "from piedmont_bake.geo import Frame\n"
+        "from piedmont_bake import export\n"
+        "site_dir=Path(sys.argv[1]); kind=sys.argv[2]; dest=Path(sys.argv[3])\n"
+        "site=json.loads((site_dir/'site.json').read_text())\n"
+        "ox,oy=site['frame']['origin']\n"
+        "frame=Frame(site['frame']['epsg'],(ox,oy))\n"
+        "bbox=tuple(site['bbox_utm'])\n"
+        "fn={'parking':export._parking,'barriers':export._barriers,'street':export._street}[kind]\n"
+        "dest.write_text(json.dumps(fn(site_dir,frame,ox,oy,bbox)))\n"
+    )
+    subprocess.check_call([sys.executable, "-c", script, str(site_dir), kind, str(dest)])
+    data = json.loads(dest.read_text())
+    dest.unlink()
+    return data
+
+
+def _osm_features(site_dir: Path) -> list:
+    """Parse `osm.geojson` once per export. Each walker used to load the 475 MB Beltway file
+    again, and the second parse is what the 11 GB machine killed after driveways."""
+    key = str(site_dir.resolve())
+    hit = _OSM_FEATURES.get(key)
+    if hit is None:
+        hit = json.loads((site_dir / "osm.geojson").read_text())["features"]
+        _OSM_FEATURES[key] = hit
+    return hit
 
 
 def _enu(frame: Frame, x, y, nd: int = 2):
@@ -351,7 +424,7 @@ def _service_ways(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dic
     dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
     out: list[dict] = []
-    for f in json.loads(gj_p.read_text())["features"]:
+    for f in _osm_features(site_dir):
         p = f["properties"]
         if p.get("highway") != "service" or f["geometry"]["type"] != "LineString":
             continue
@@ -503,7 +576,7 @@ def _stub_roads(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]
     dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
     out: list[dict] = []
-    for f in json.loads(gj_p.read_text())["features"]:
+    for f in _osm_features(site_dir):
         p = f["properties"]
         hw = p.get("highway")
         if hw not in DRIVABLE or f["geometry"]["type"] != "LineString":
@@ -718,7 +791,7 @@ def _signals(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict:
         v = next(src.sample([(float(x), float(y))]))[0]
         return 0.0 if v < -9000 else float(v)
 
-    features = json.loads(gj_p.read_text())["features"]
+    features = _osm_features(site_dir)
     idx = _road_index(features)
 
     # the signal nodes, in UTM, with the arm they sit on
@@ -1000,7 +1073,7 @@ def _parking(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
     src = rasterio.open(dem_p) if dem_p.exists() else None
     out: list[dict] = []
     areas: list[tuple[dict, object]] = []
-    for f in json.loads(gj_p.read_text())["features"]:
+    for f in _osm_features(site_dir):
         p = f["properties"]
         if p.get("amenity") != "parking" or f["geometry"]["type"] != "Polygon":
             continue
@@ -1016,7 +1089,10 @@ def _parking(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
     # a mapped lot is often drawn round the shop that stands in it: the shop is not asphalt
     roofs = lots.roofs_over([a for _, a in areas], site_dir, frame)
     areas = [(p, a.difference(r) if r is not None else a) for (p, a), r in zip(areas, roofs)]
-    areas += [({"inferred": True}, x["poly"]) for x in lots.infer_lots(site_dir, frame, bbox, [a for _, a in areas])]
+    # Photo-inferred lots walk the whole NAIP mosaic. On the Beltway that pass OOM-killed an
+    # otherwise idle 11 GB machine; mapped OSM lots still go out.
+    if os.environ.get("PIEDMONT_SKIP_INFER_LOTS", "").strip() not in ("1", "true", "yes"):
+        areas += [({"inferred": True}, x["poly"]) for x in lots.infer_lots(site_dir, frame, bbox, [a for _, a in areas])]
     for p, poly in areas:
         poly = poly.intersection(site_box)
         if poly.is_empty:
@@ -1072,7 +1148,7 @@ def _barriers(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
     dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
     out: list[dict] = []
-    for f in json.loads(gj_p.read_text())["features"]:
+    for f in _osm_features(site_dir):
         p = f["properties"]
         kind = p.get("barrier")
         if kind not in KIND or f["geometry"]["type"] != "LineString":
@@ -1204,7 +1280,7 @@ def _street(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
     src = rasterio.open(dem_p) if dem_p.exists() else None
     x0, y0, x1, y1 = bbox
     found: list[tuple[str, str | None, float, float, dict]] = []
-    for f in json.loads(gj_p.read_text())["features"]:
+    for f in _osm_features(site_dir):
         if f["geometry"]["type"] != "Point":
             continue
         p = f["properties"]
@@ -1313,7 +1389,7 @@ def _paths(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict[str, list[
     walks: list[dict] = []
     trails: list[dict] = []
     rail: list[dict] = []
-    features = json.loads(gj_p.read_text())["features"]
+    features = _osm_features(site_dir)
     for f in features:
         p = f["properties"]
         if p.get("highway") != "footway" or f["geometry"]["type"] != "LineString":
@@ -1434,7 +1510,7 @@ def _power(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict:
         return 0.0 if v < -9000 else float(v)
 
     lines, supports = [], []
-    for f in json.loads(gj_p.read_text())["features"]:
+    for f in _osm_features(site_dir):
         p = f["properties"]
         pw = p.get("power")
         g = f["geometry"]
@@ -1993,7 +2069,10 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     # `"dem" in layers` means the 2 m NEAR-terrain overview, which a tiled site does not write —
     # so requiring it here is what kept a tiled world from ever getting a canopy overview. The
     # canopy block reads its own raster on its own lattice and does not need the DEM at all.
-    if chm_path.exists() and (use_global or ("dem" in layers and not tiled)):
+    # Tiled worlds already write an 8 m canopy overview in network_tiles.overview. The 2 m
+    # whole-region read is ~1 GB of float32 on a Beltway-sized map and, with ~500k buildings
+    # already in memory, is what killed export on an 11 GB machine.
+    if (not tiled) and chm_path.exists() and (use_global or "dem" in layers):
         c, g = _read_at(chm_path, 2.0, bbox)  # boundless: 0 outside the lidar road band
         c = np.nan_to_num(c, nan=0.0)
         # ...and outside it the global canopy, where the site has one: the same rule as the tiles,
@@ -2088,11 +2167,27 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
             layers.update(ov)
             if ov:
                 print(f"  overview {', '.join(f'{k} {v['size'][0]}x{v['size'][1]}' for k, v in ov.items())}", flush=True)
+            del shapes
+            import gc
+
+            gc.collect()
         except Exception as exc:
             import traceback
 
             traceback.print_exc()
             print(f"  tiles failed: {exc}")
+    # The OSM walkers below each parse the 475 MB geojson. On a Beltway-sized world that parse,
+    # with ~500k footprints still resident, is what the 11 GB machine killed. Spill the footprints
+    # until the walkers are done.
+    derived_spill = None
+    if tiled and derived.get("buildings"):
+        derived_spill = site_dir / "derived.spill.json"
+        derived_spill.write_text(json.dumps(derived, separators=(",", ":")))
+        derived = {"buildings": [], "landuse": [], "pois": [], "summary": derived.get("summary") or {}}
+        import gc
+
+        gc.collect()
+        print("  export  spilled buildings for the OSM walkers", flush=True)
     if (site_dir / "naip.tif").exists() and not tiled:
         with rasterio.open(site_dir / "naip.tif") as src:
             w = int(round((bbox[2] - bbox[0]) / 1.0))
@@ -2126,6 +2221,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
             layers["horizon_naip"] = {"file": "horizon_naip_60m.jpg", "res": 60.0, "size": g["size"], "bbox": rel_bbox(g["bbox"]), "geo": geo_of(g["bbox"])}
 
     # --- vectors, relative to the origin -------------------------------------------------------
+    print("  export  vectors", flush=True)
     spine = json.loads((site_dir / "spine_utm.json").read_text())
     coords = np.array(spine["coords"])
     line = LineString(coords)
@@ -2188,6 +2284,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     spine_z = np.asarray([c[2] for c in spine_rel], dtype=float)
 
     siblings = []
+    print(f"  export  densifying {len(spine.get('siblings') or [])} siblings", flush=True)
     for sib in spine.get("siblings", []):
         g = sib["geometry"]
         parts = [g["coordinates"]] if g["type"] == "LineString" else g["coordinates"]
@@ -2204,6 +2301,16 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
             ln2 = LineString(sm2)
             dense2 = np.array([ln2.interpolate(v).coords[0] for v in np.arange(0.0, ln2.length, step).tolist() + [ln2.length]])
             siblings.append(_enu_cols(frame, dense2))
+    print(f"  export  siblings {len(siblings)}", flush=True)
+    siblings_spill = None
+    if tiled and siblings:
+        import gc
+
+        siblings_spill = site_dir / "siblings.spill.json"
+        siblings_spill.write_text(json.dumps(siblings, separators=(",", ":")))
+        siblings = []
+        gc.collect()
+        print("  export  spilled siblings for the OSM walkers", flush=True)
 
     profile_10 = None
     if prof:
@@ -2240,9 +2347,6 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
 
     # `derived` stays in UTM site metres (the canopy mask above rasterises its rings against a UTM
     # transform); the manifest gets the ENU copy.
-    enu_derived = _enu_derived(frame, derived)
-
-    # buildings/landuse/POIs: `derived`, computed above the canopy layer
 
     # terrain features (terrain-and-data agent, 2026-09-21): cut faces, exposed rock, water. Each
     # module measures from the rasters + OSM and writes its own <site>/{cuts,rock,water}.json;
@@ -2274,28 +2378,60 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     # path/power/signal/parking/barrier extraction each walk the whole OSM set and can run for
     # minutes; the heartbeat names the one that is slow, so a big world never goes silent here
     # (TODO #10: dc-metro sat for hours with no line between `water` and `cross`).
+    import gc
+
     with progress.heartbeat("paths", "sidewalks, trails, rail"):
         paths = _paths(site_dir, frame, ox, oy, bbox)
+    gc.collect()
     with progress.heartbeat("ways", "driveways"):
         driveways = _service_ways(site_dir, frame, ox, oy, bbox)
+    gc.collect()
     with progress.heartbeat("ways", "stubs"):
         stubs = _stub_roads(site_dir, frame, ox, oy, bbox)
+    gc.collect()
     with progress.heartbeat("ways", "power"):
         power = _power(site_dir, frame, ox, oy, bbox)
+    gc.collect()
     with progress.heartbeat("ways", "signals"):
         signals = _signals(site_dir, frame, ox, oy, bbox)
+    gc.collect()
+    # Parsed OSM plus the walkers already done sat at ~6 GB; parking was the next kill.
+    _OSM_FEATURES.clear()
+    gc.collect()
+    walk_spill = site_dir / "walkers.spill.json"
+    walk_spill.write_text(json.dumps({"paths": paths, "driveways": driveways, "stubs": stubs, "power": power, "signals": signals}, separators=(",", ":")))
+    paths = driveways = stubs = power = signals = None
+    gc.collect()
+    print("  export  spilled walkers before parking", flush=True)
     with progress.heartbeat("ways", "parking"):
-        parking = _parking(site_dir, frame, ox, oy, bbox)
+        parking = _walker_child(site_dir, "parking")
+    gc.collect()
     with progress.heartbeat("ways", "barriers"):
-        barriers = _barriers(site_dir, frame, ox, oy, bbox)
+        barriers = _walker_child(site_dir, "barriers")
+    gc.collect()
     with progress.heartbeat("ways", "street"):
-        street = _street(site_dir, frame, ox, oy, bbox)
+        street = _walker_child(site_dir, "street")
         tall = masts.mapped(site_dir, frame, bbox)
         if tall:
             tall = [{**{k: v for k, v in m.items() if k not in ("x", "y")}, "x": ex, "y": ny} for m, (ex, ny, _z) in zip(tall, _enu_cols(frame, np.array([[m["x"], m["y"]] for m in tall]), np.zeros(len(tall))))]
+    _OSM_FEATURES.clear()
+    gc.collect()
+    if walk_spill.exists():
+        walked = json.loads(walk_spill.read_text())
+        walk_spill.unlink()
+        paths, driveways, stubs, power, signals = walked["paths"], walked["driveways"], walked["stubs"], walked["power"], walked["signals"]
+        print("  export  restored walkers", flush=True)
     from .grade import site_dem_up
 
     retaining = pads.walls(site_dir, frame, site_dem_up(frame, pads.earth(site_dir)))
+    # Keep the 495k footprints on disk until vector tiling. Restoring them here, with the walkers
+    # and siblings already back, is what the 11 GB machine killed.
+    if siblings_spill is not None and siblings_spill.exists():
+        siblings = json.loads(siblings_spill.read_text())
+        siblings_spill.unlink()
+        print(f"  export  restored {len(siblings)} siblings", flush=True)
+    enu_derived = _enu_derived(frame, derived)
+    print("  export  building manifest", flush=True)
     out = {
         "slug": site["slug"],
         "ident": site.get("ident"),
@@ -2359,35 +2495,51 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         "rock": _enu_rock(frame, features.get("rock"), ox, oy),
         "water": _enu_water(frame, features.get("water"), ox, oy),
     }
+    print("  export  manifest dict ready", flush=True)
+    del paths, driveways, stubs, power, signals, parking, barriers, street, siblings, features, derived, enu_derived, tall, retaining
+    import gc
+
+    gc.collect()
+    print("  export  dropped walker arrays", flush=True)
     # intersections: who has priority, who stops, and what the blades say. Derived from the drawn
     # network rather than transcribed from OSM, because a US suburb maps almost none of it — 854
     # drivable ways inside crofton-triangle carry 3 stop nodes between them. Replaces the masts of
     # every junction it models and leaves mid-block signals alone; see intersections.merge_into.
     try:
-        from . import intersections as _intersections
+        _drop_out(out, web)
+        del out
+        import gc
 
-        # the clustering here was all-pairs until 2026-10-11 and ran ~an hour on one core with nothing
-        # on the line (dc-maryland-nova-suburbs, 88k junction nodes); it is O(n) now, but keep the
-        # heartbeat so a bigger world can never go quiet at this stage again
+        gc.collect()
         with progress.heartbeat("cross", "intersections"):
-            _xc = _intersections.merge_into(out, site_dir, frame)
-        if _xc:
-            print(f"  cross   {_xc['intersections']} intersections: {_xc['signalised']} signalised ({_xc['masts']} masts), "
-                  f"{_xc['two_way_stop']} two-way + {_xc['all_way_stop']} all-way stop ({_xc['stop_signs']} signs), {_xc['blades']} blades", flush=True)
+            _manifest_child(site_dir, web, "cross")
+        out = _load_out(web)
+        _xc = out.get("intersections") if isinstance(out.get("intersections"), dict) else None
+        if _xc and _xc.get("intersections") is not None:
+            print(f"  cross   {_xc.get('intersections')} intersections", flush=True)
+        else:
+            print("  cross   intersections merged", flush=True)
     except Exception as exc:
         print(f"  cross   failed: {exc}", flush=True)
+        if "out" not in dir() or out is None:
+            out = _load_out(web)
     # sidewalks where OSM has none: 93 % of crofton-triangle's drivable ways carry no sidewalk tag
     # and the whole road band holds 47 mapped sidewalk ways. Zones are derived from the residential
     # network, not typed; an authored sidewalk_zones.json overrides. See walkways.py.
     try:
-        from . import walkways as _walkways
+        _drop_out(out, web)
+        del out
+        import gc
 
-        _wc = _walkways.merge_into(out, site_dir, frame)
-        if _wc and _wc.get("sides"):
-            print(f"  walks   {_wc['zones']} zones / {_wc['zone_area_km2']} km²: {_wc['sides']} sides on {_wc['roads_in_zone']} roads, "
-                  f"{_wc['metres'] / 1000:.1f} km ({_wc['sides_already_mapped']} skipped, OSM has them)", flush=True)
+        gc.collect()
+        with progress.heartbeat("walks", "sidewalk zones"):
+            _manifest_child(site_dir, web, "walks")
+        out = _load_out(web)
+        print("  walks   sidewalk zones merged", flush=True)
     except Exception as exc:
         print(f"  walks   failed: {exc}", flush=True)
+        if "out" not in dir() or out is None:
+            out = _load_out(web)
     # network sites (cadre §6): every other road as a first-class branch — coords with lidar grade,
     # junctions, profile, structures. `siblings` above stays as it was for the old viewer path.
     try:
@@ -2463,6 +2615,14 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     # This runs LAST, after intersections.merge_into and walkways.merge_into have written into
     # `out` — tiling `signals` or `sidewalks` before them would hand those passes empty arrays.
     # Small sites stay inline, and the editor keeps reading `manifest.buildings`.
+    if derived_spill is not None and derived_spill.exists():
+        derived = json.loads(derived_spill.read_text())
+        derived_spill.unlink()
+        print(f"  export  restored {len(derived.get('buildings') or [])} buildings", flush=True)
+        enu_derived = _enu_derived(frame, derived)
+        out["buildings"] = enu_derived["buildings"]
+        out["landuse"] = enu_derived["landuse"]
+        out["pois"] = enu_derived["pois"]
     if len(enu_derived["buildings"]) >= VECTOR_TILE_MIN:
         arrays = _tile_arrays(out)
         out["vt"] = _vector_tiles(web, arrays)
@@ -2570,7 +2730,12 @@ def write_index(sites_dir: Path) -> Path:
         if not m.exists():
             continue
         j = json.loads(m.read_text())
-        entries.append({"slug": j["slug"], "ident": j.get("ident"), "length_m": j["spine"]["length_m"], "structures": len(j["structures"]), "formations": j["geology"]["named_formations"][:4], "layers": list(j["layers"]), "photos": [p["file"] for p in j["photos"]]})
+        # A local manifest can be missing a key the index copies (crofton-bowie-md has no
+        # `structures` or `photos`, and its geology has no `named_formations`). One such map
+        # must not keep a finished map out of sites/index.json.
+        spine = j.get("spine") or {}
+        geology = j.get("geology") or {}
+        entries.append({"slug": j["slug"], "ident": j.get("ident"), "length_m": spine.get("length_m"), "structures": len(j.get("structures") or []), "formations": (geology.get("named_formations") or [])[:4], "layers": list(j.get("layers") or {}), "photos": [p["file"] for p in (j.get("photos") or [])]})
         if name := names.get(d.name):
             entries[-1]["name"] = name
     out = sites_dir / "index.json"

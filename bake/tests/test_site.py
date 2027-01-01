@@ -54,7 +54,7 @@ class Site(unittest.TestCase):
         for name, h in first.items():
             f = by / h[:2] / (h + Path(name).suffix)
             self.assertEqual(hashlib.sha256(f.read_bytes()).hexdigest()[:24], h)
-        self.assertEqual(sorted(str(f.relative_to(page)) for f in page.rglob("*") if f.is_file()), ["LICENSE.txt", "NOTICE.txt", "THIRD-PARTY.txt", "favicon.ico", "index.html", "robots.txt", "sites/CREDITS.txt", "sites/index.json", "sites/town/courses.json", "sites/town/points.json", "sites/town/stunts.json", "sites/town/web/index.json", "sites/town/zones.json", "version.json"])
+        self.assertEqual(sorted(str(f.relative_to(page)) for f in page.rglob("*") if f.is_file()), ["LICENSE.txt", "NOTICE.txt", "THIRD-PARTY.txt", "favicon.ico", "index.html", "robots.txt", "sites/CREDITS.txt", "sites/index.json", "sites/town/courses.json", "sites/town/menu.json", "sites/town/points.json", "sites/town/stunts.json", "sites/town/web/index.json", "sites/town/zones.json", "version.json"])
         self.assertIs(json.loads((page / "sites" / "town" / "web" / "index.json").read_text())["whole"], True)
         self.assertEqual((page / "sites" / "town" / "courses.json").read_text(), "null")
         self.assertIn("Disallow: /\n", (page / "robots.txt").read_text())

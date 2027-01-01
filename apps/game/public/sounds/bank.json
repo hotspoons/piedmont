@@ -704,97 +704,49 @@
    ]
   },
   "crash.glass": {
-   "desc": "glazing going, layered over a crash",
+   "desc": "glazing going, laid over a heavy crash",
    "clips": [
     {
-     "file": "crash-glass/impactGlass_light_000.ogg",
-     "s": 0.21,
-     "rms": 0.1,
-     "peak": 0.886
+     "file": "crash-glass/p1t6e0.ogg",
+     "s": 1.114,
+     "rms": 0.0488,
+     "peak": 0.306,
+     "lufs": -20.0
     },
     {
-     "file": "crash-glass/impactGlass_light_001.ogg",
-     "s": 0.21,
-     "rms": 0.0962,
-     "peak": 0.891
+     "file": "crash-glass/p1t12e0.ogg",
+     "s": 1.289,
+     "rms": 0.0419,
+     "peak": 0.797,
+     "lufs": -20.0
     },
     {
-     "file": "crash-glass/impactGlass_light_002.ogg",
-     "s": 0.21,
-     "rms": 0.1,
-     "peak": 0.888
+     "file": "crash-glass/p1t5e0.ogg",
+     "s": 1.274,
+     "rms": 0.0499,
+     "peak": 0.326,
+     "lufs": -20.0
     },
     {
-     "file": "crash-glass/impactGlass_light_003.ogg",
-     "s": 0.21,
-     "rms": 0.0942,
-     "peak": 0.891
+     "file": "crash-glass/p1t7e0.ogg",
+     "s": 0.884,
+     "rms": 0.0747,
+     "peak": 0.403,
+     "lufs": -20.0
     },
     {
-     "file": "crash-glass/impactGlass_light_004.ogg",
-     "s": 0.21,
-     "rms": 0.1,
-     "peak": 0.821
+     "file": "crash-glass/p1t13e0.ogg",
+     "s": 0.984,
+     "rms": 0.0502,
+     "peak": 0.368,
+     "lufs": -20.0
     },
     {
-     "file": "crash-glass/impactGlass_medium_000.ogg",
-     "s": 0.543,
-     "rms": 0.0659,
-     "peak": 0.891
-    },
-    {
-     "file": "crash-glass/impactGlass_medium_001.ogg",
-     "s": 0.543,
-     "rms": 0.0633,
-     "peak": 0.891
-    },
-    {
-     "file": "crash-glass/impactGlass_medium_002.ogg",
-     "s": 0.543,
-     "rms": 0.0614,
-     "peak": 0.891
-    },
-    {
-     "file": "crash-glass/impactGlass_medium_003.ogg",
-     "s": 0.543,
-     "rms": 0.0695,
-     "peak": 0.891
-    },
-    {
-     "file": "crash-glass/impactGlass_medium_004.ogg",
-     "s": 0.543,
-     "rms": 0.0801,
-     "peak": 0.891
-    },
-    {
-     "file": "crash-glass/impactGlass_heavy_000.ogg",
-     "s": 0.241,
-     "rms": 0.072,
-     "peak": 0.891
-    },
-    {
-     "file": "crash-glass/impactGlass_heavy_001.ogg",
-     "s": 0.429,
-     "rms": 0.0581,
-     "peak": 0.891
-    },
-    {
-     "file": "crash-glass/impactGlass_heavy_002.ogg",
-     "s": 0.247,
-     "rms": 0.0712,
-     "peak": 0.891
-    },
-    {
-     "file": "crash-glass/impactGlass_heavy_003.ogg",
-     "s": 0.172,
-     "rms": 0.0993,
-     "peak": 0.891
-    },
-    {
-     "file": "crash-glass/impactGlass_heavy_004.ogg",
-     "s": 0.399,
-     "rms": 0.0583,
-     "peak": 0.891
+     "file": "crash-glass/p1t5e2.ogg",
+     "s": 0.694,
+     "rms": 0.0532,
+     "peak": 0.703,
+     "lufs": -20.0
     }
    ]
   },
@@ -802,45 +754,58 @@
    "desc": "a wreck: head-on, a roll, a wall at speed",
    "clips": [
     {
-     "file": "crash-heavy/slam-14.ogg",
-     "s": 1.6,
-     "rms": 0.189,
-     "peak": 0.891
+     "file": "crash-heavy/p0t14e1.ogg",
+     "s": 0.559,
+     "rms": 0.2135,
+     "peak": 0.841,
+     "lufs": -14.0
     },
     {
-     "file": "crash-heavy/slam-3.ogg",
-     "s": 1.6,
-     "rms": 0.1871,
-     "peak": 0.891
+     "file": "crash-heavy/p1t13e1.ogg",
+     "s": 1.064,
+     "rms": 0.0656,
+     "peak": 0.841,
+     "lufs": -20.3
     },
     {
-     "file": "crash-heavy/slam-15.ogg",
-     "s": 1.143,
-     "rms": 0.1475,
-     "peak": 0.891
+     "file": "crash-heavy/p0t10e0.ogg",
+     "s": 0.864,
+     "rms": 0.0794,
+     "peak": 0.841,
+     "lufs": -18.8
+    },
+    {
+     "file": "crash-heavy/p1t9e1.ogg",
+     "s": 1.284,
+     "rms": 0.1209,
+     "peak": 0.841,
+     "lufs": -17.1
     }
    ]
   },
   "crash.light": {
-   "desc": "a tap: kerbs, bollards, the side of a parked car",
+   "desc": "a tap: a kerb, a bollard, the side of a parked car",
    "clips": [
     {
-     "file": "crash-light/slam-14.ogg",
-     "s": 1.6,
-     "rms": 0.1,
-     "peak": 0.471
+     "file": "crash-light/p1t5e0.ogg",
+     "s": 0.719,
+     "rms": 0.0523,
+     "peak": 0.409,
+     "lufs": -20.0
     },
     {
-     "file": "crash-light/slam-3.ogg",
-     "s": 1.6,
-     "rms": 0.1,
-     "peak": 0.474
+     "file": "crash-light/p0t2e1.ogg",
+     "s": 0.524,
+     "rms": 0.0731,
+     "peak": 0.841,
+     "lufs": -21.6
     },
     {
-     "file": "crash-light/slam-15.ogg",
-     "s": 1.143,
-     "rms": 0.1,
-     "peak": 0.594
+     "file": "crash-light/p1t6e0.ogg",
+     "s": 0.344,
+     "rms": 0.074,
+     "peak": 0.841,
+     "lufs": -21.7
     }
    ]
   },
@@ -848,147 +813,79 @@
    "desc": "a proper hit",
    "clips": [
     {
-     "file": "crash-medium/slam-14.ogg",
-     "s": 1.6,
-     "rms": 0.1585,
-     "peak": 0.747
+     "file": "crash-medium/p0t10e0.ogg",
+     "s": 0.779,
+     "rms": 0.1124,
+     "peak": 0.841,
+     "lufs": -16.0
     },
     {
-     "file": "crash-medium/slam-3.ogg",
-     "s": 1.6,
-     "rms": 0.1585,
-     "peak": 0.752
+     "file": "crash-medium/p0t8e1.ogg",
+     "s": 1.229,
+     "rms": 0.0436,
+     "peak": 0.841,
+     "lufs": -21.2
     },
     {
-     "file": "crash-medium/slam-15.ogg",
-     "s": 1.143,
-     "rms": 0.1493,
-     "peak": 0.891
+     "file": "crash-medium/p0t0e2.ogg",
+     "s": 0.379,
+     "rms": 0.0773,
+     "peak": 0.841,
+     "lufs": -22.5
     }
    ]
   },
   "crash.soft": {
-   "desc": "hitting something that is not metal: a pedestrian, a bush, a bin bag",
+   "desc": "hitting something that is not metal: a pedestrian, a bush",
    "clips": [
     {
-     "file": "crash-soft/impactSoft_medium_000.ogg",
-     "s": 0.118,
-     "rms": 0.1,
-     "peak": 0.536
+     "file": "crash-soft/p0t6e1.ogg",
+     "s": 0.534,
+     "rms": 0.0971,
+     "peak": 0.712,
+     "lufs": -20.0
     },
     {
-     "file": "crash-soft/impactSoft_medium_001.ogg",
-     "s": 0.183,
-     "rms": 0.1,
-     "peak": 0.518
+     "file": "crash-soft/p0t1e1.ogg",
+     "s": 0.8,
+     "rms": 0.0942,
+     "peak": 0.839,
+     "lufs": -20.0
     },
     {
-     "file": "crash-soft/impactSoft_medium_002.ogg",
-     "s": 0.135,
-     "rms": 0.1,
-     "peak": 0.528
+     "file": "crash-soft/p0t13e4.ogg",
+     "s": 0.254,
+     "rms": 0.1019,
+     "peak": 0.841,
+     "lufs": -22.6
     },
     {
-     "file": "crash-soft/impactSoft_medium_003.ogg",
-     "s": 0.14,
-     "rms": 0.1,
-     "peak": 0.542
+     "file": "crash-soft/p0t2e0.ogg",
+     "s": 0.409,
+     "rms": 0.1002,
+     "peak": 0.841,
+     "lufs": -21.0
     },
     {
-     "file": "crash-soft/impactSoft_medium_004.ogg",
-     "s": 0.147,
-     "rms": 0.1,
-     "peak": 0.557
+     "file": "crash-soft/p0t6e0.ogg",
+     "s": 0.499,
+     "rms": 0.1018,
+     "peak": 0.733,
+     "lufs": -20.0
     },
     {
-     "file": "crash-soft/impactSoft_heavy_000.ogg",
-     "s": 0.505,
-     "rms": 0.1,
-     "peak": 0.669
+     "file": "crash-soft/p0t13e3.ogg",
+     "s": 0.469,
+     "rms": 0.08,
+     "peak": 0.841,
+     "lufs": -22.0
     },
     {
-     "file": "crash-soft/impactSoft_heavy_001.ogg",
-     "s": 0.572,
-     "rms": 0.1,
-     "peak": 0.681
-    },
-    {
-     "file": "crash-soft/impactSoft_heavy_002.ogg",
-     "s": 0.572,
-     "rms": 0.1,
-     "peak": 0.664
-    },
-    {
-     "file": "crash-soft/impactSoft_heavy_003.ogg",
-     "s": 0.544,
-     "rms": 0.1,
-     "peak": 0.61
-    },
-    {
-     "file": "crash-soft/impactSoft_heavy_004.ogg",
-     "s": 0.501,
-     "rms": 0.1,
-     "peak": 0.631
-    },
-    {
-     "file": "crash-soft/impactPunch_medium_000.ogg",
-     "s": 0.326,
-     "rms": 0.1,
-     "peak": 0.553
-    },
-    {
-     "file": "crash-soft/impactPunch_medium_001.ogg",
-     "s": 0.314,
-     "rms": 0.1,
-     "peak": 0.541
-    },
-    {
-     "file": "crash-soft/impactPunch_medium_002.ogg",
-     "s": 0.378,
-     "rms": 0.1,
-     "peak": 0.654
-    },
-    {
-     "file": "crash-soft/impactPunch_medium_003.ogg",
-     "s": 0.321,
-     "rms": 0.1,
-     "peak": 0.614
-    },
-    {
-     "file": "crash-soft/impactPunch_medium_004.ogg",
-     "s": 0.379,
-     "rms": 0.1,
-     "peak": 0.632
-    },
-    {
-     "file": "crash-soft/impactPunch_heavy_000.ogg",
-     "s": 0.621,
-     "rms": 0.1,
-     "peak": 0.694
-    },
-    {
-     "file": "crash-soft/impactPunch_heavy_001.ogg",
-     "s": 0.522,
-     "rms": 0.1,
-     "peak": 0.645
-    },
-    {
-     "file": "crash-soft/impactPunch_heavy_002.ogg",
-     "s": 0.453,
-     "rms": 0.1,
-     "peak": 0.601
-    },
-    {
-     "file": "crash-soft/impactPunch_heavy_003.ogg",
-     "s": 0.464,
-     "rms": 0.1,
-     "peak": 0.644
-    },
-    {
-     "file": "crash-soft/impactPunch_heavy_004.ogg",
-     "s": 0.522,
-     "rms": 0.1,
-     "peak": 0.652
+     "file": "crash-soft/p0t13e2.ogg",
+     "s": 0.494,
+     "rms": 0.0938,
+     "peak": 0.841,
+     "lufs": -20.5
     }
    ]
   },
@@ -1368,22 +1265,18 @@
    "desc": "a missile landing, a car going up",
    "clips": [
     {
-     "file": "explosion/bang-1807.ogg",
-     "s": 1.997,
-     "rms": 0.0687,
-     "peak": 0.891
+     "file": "explosion/p1t10e0.ogg",
+     "s": 3.0,
+     "rms": 0.0834,
+     "peak": 0.841,
+     "lufs": -13.0
     },
     {
-     "file": "explosion/bang-1808.ogg",
-     "s": 1.997,
-     "rms": 0.0693,
-     "peak": 0.891
-    },
-    {
-     "file": "explosion/lowFrequency_explosion_000.ogg",
-     "s": 1.997,
-     "rms": 0.1246,
-     "peak": 0.891
+     "file": "explosion/p0t2e1.ogg",
+     "s": 2.029,
+     "rms": 0.1366,
+     "peak": 0.841,
+     "lufs": -21.8
     }
    ]
   },
@@ -1391,22 +1284,60 @@
    "desc": "the same, heard from a distance",
    "clips": [
     {
-     "file": "explosion-far/far-1023.ogg",
-     "s": 2.125,
-     "rms": 0.0317,
-     "peak": 0.891
+     "file": "explosion-far/p0t0e0.ogg",
+     "s": 1.784,
+     "rms": 0.0868,
+     "peak": 0.612,
+     "lufs": -18.0
     },
     {
-     "file": "explosion-far/lowFrequency_explosion_000.ogg",
-     "s": 1.997,
-     "rms": 0.1246,
-     "peak": 0.891
+     "file": "explosion-far/p1t7e0.ogg",
+     "s": 1.294,
+     "rms": 0.1473,
+     "peak": 0.487,
+     "lufs": -18.0
     },
     {
-     "file": "explosion-far/lowFrequency_explosion_001.ogg",
-     "s": 0.997,
-     "rms": 0.1259,
-     "peak": 0.69
+     "file": "explosion-far/p0t5e0.ogg",
+     "s": 1.369,
+     "rms": 0.1224,
+     "peak": 0.72,
+     "lufs": -18.0
+    },
+    {
+     "file": "explosion-far/p1t10e3.ogg",
+     "s": 2.209,
+     "rms": 0.0694,
+     "peak": 0.782,
+     "lufs": -18.0
+    },
+    {
+     "file": "explosion-far/p0t1e0.ogg",
+     "s": 1.965,
+     "rms": 0.0943,
+     "peak": 0.531,
+     "lufs": -18.0
+    },
+    {
+     "file": "explosion-far/p0t3e1.ogg",
+     "s": 2.454,
+     "rms": 0.0369,
+     "peak": 0.841,
+     "lufs": -22.5
+    },
+    {
+     "file": "explosion-far/p0t9e0.ogg",
+     "s": 1.16,
+     "rms": 0.1201,
+     "peak": 0.522,
+     "lufs": -18.0
+    },
+    {
+     "file": "explosion-far/p0t12e2.ogg",
+     "s": 1.089,
+     "rms": 0.1434,
+     "peak": 0.7,
+     "lufs": -18.0
     }
    ]
   },
@@ -1574,111 +1505,107 @@
    "cycle": true,
    "clips": [
     {
-     "file": "gun-fire/shotgun-0.ogg",
-     "s": 0.8,
-     "rms": 0.0347,
-     "peak": 0.891
+     "file": "gun-fire/p0t4e1.ogg",
+     "s": 0.45,
+     "rms": 0.0749,
+     "peak": 0.841,
+     "lufs": -22.7
     },
     {
-     "file": "gun-fire/shotgun-1.ogg",
-     "s": 0.8,
-     "rms": 0.0313,
-     "peak": 0.891
+     "file": "gun-fire/p1t1e2.ogg",
+     "s": 0.45,
+     "rms": 0.1183,
+     "peak": 0.841,
+     "lufs": -20.4
     },
     {
-     "file": "gun-fire/shotgun-2.ogg",
-     "s": 0.8,
-     "rms": 0.0315,
-     "peak": 0.891
+     "file": "gun-fire/p0t11e5.ogg",
+     "s": 0.349,
+     "rms": 0.0703,
+     "peak": 0.841,
+     "lufs": -23.7
     }
    ]
   },
   "gun.fire.rifle": {
-   "desc": "rifle and pistol rounds, for an override",
+   "desc": "rifle and pistol rounds \u2014 an override for a car whose gun is not a shotgun",
    "clips": [
     {
-     "file": "gun-fire-rifle/bsb0437-0.ogg",
-     "s": 0.45,
-     "rms": 0.1995,
-     "peak": 0.85
+     "file": "gun-fire-rifle/p0t8e1.ogg",
+     "s": 0.5,
+     "rms": 0.1716,
+     "peak": 0.821,
+     "lufs": -14.0
     },
     {
-     "file": "gun-fire-rifle/bsb0438-0.ogg",
-     "s": 0.45,
-     "rms": 0.1296,
-     "peak": 0.891
+     "file": "gun-fire-rifle/p1t0e0.ogg",
+     "s": 0.5,
+     "rms": 0.0864,
+     "peak": 0.841,
+     "lufs": -20.3
     },
     {
-     "file": "gun-fire-rifle/bsb0397-0.ogg",
-     "s": 0.45,
-     "rms": 0.1625,
-     "peak": 0.891
+     "file": "gun-fire-rifle/p0t3e0.ogg",
+     "s": 0.5,
+     "rms": 0.0988,
+     "peak": 0.841,
+     "lufs": -18.0
     },
     {
-     "file": "gun-fire-rifle/cz-0.ogg",
-     "s": 0.45,
-     "rms": 0.166,
-     "peak": 0.891
+     "file": "gun-fire-rifle/p0t5e0.ogg",
+     "s": 0.5,
+     "rms": 0.1017,
+     "peak": 0.841,
+     "lufs": -18.7
     },
     {
-     "file": "gun-fire-rifle/cz-1.ogg",
-     "s": 0.45,
-     "rms": 0.1995,
-     "peak": 0.786
+     "file": "gun-fire-rifle/p1t12e0.ogg",
+     "s": 0.5,
+     "rms": 0.1275,
+     "peak": 0.841,
+     "lufs": -18.7
     },
     {
-     "file": "gun-fire-rifle/cz-2.ogg",
-     "s": 0.45,
-     "rms": 0.1995,
-     "peak": 0.754
+     "file": "gun-fire-rifle/p0t4e0.ogg",
+     "s": 0.5,
+     "rms": 0.1055,
+     "peak": 0.841,
+     "lufs": -20.1
     },
     {
-     "file": "gun-fire-rifle/cz-3.ogg",
-     "s": 0.45,
-     "rms": 0.1995,
-     "peak": 0.751
+     "file": "gun-fire-rifle/p0t1e0.ogg",
+     "s": 0.5,
+     "rms": 0.0709,
+     "peak": 0.841,
+     "lufs": -20.6
     },
     {
-     "file": "gun-fire-rifle/sks-0.ogg",
-     "s": 0.45,
-     "rms": 0.178,
-     "peak": 0.891
+     "file": "gun-fire-rifle/p1t8e0.ogg",
+     "s": 0.474,
+     "rms": 0.0615,
+     "peak": 0.841,
+     "lufs": -23.7
     },
     {
-     "file": "gun-fire-rifle/sks-1.ogg",
-     "s": 0.45,
-     "rms": 0.1822,
-     "peak": 0.891
+     "file": "gun-fire-rifle/p0t6e0.ogg",
+     "s": 0.5,
+     "rms": 0.128,
+     "peak": 0.841,
+     "lufs": -16.2
     },
     {
-     "file": "gun-fire-rifle/sks-2.ogg",
-     "s": 0.45,
-     "rms": 0.1832,
-     "peak": 0.891
+     "file": "gun-fire-rifle/p0t13e4.ogg",
+     "s": 0.489,
+     "rms": 0.1354,
+     "peak": 0.841,
+     "lufs": -15.5
     },
     {
-     "file": "gun-fire-rifle/sks-3.ogg",
-     "s": 0.45,
-     "rms": 0.1866,
-     "peak": 0.891
-    },
-    {
-     "file": "gun-fire-rifle/mosin-0.ogg",
-     "s": 0.45,
-     "rms": 0.1995,
-     "peak": 0.799
-    },
-    {
-     "file": "gun-fire-rifle/mosin-1.ogg",
-     "s": 0.45,
-     "rms": 0.1995,
-     "peak": 0.814
-    },
-    {
-     "file": "gun-fire-rifle/mosin-2.ogg",
-     "s": 0.45,
-     "rms": 0.1995,
-     "peak": 0.771
+     "file": "gun-fire-rifle/p0t8e0.ogg",
+     "s": 0.5,
+     "rms": 0.1073,
+     "peak": 0.841,
+     "lufs": -17.8
     }
    ]
   },
@@ -1686,63 +1613,121 @@
    "desc": "one shotgun blast",
    "clips": [
     {
-     "file": "gun-fire-shotgun/shotgun-0.ogg",
+     "file": "gun-fire-shotgun/p1t0e0.ogg",
      "s": 0.8,
-     "rms": 0.0347,
-     "peak": 0.891
+     "rms": 0.1066,
+     "peak": 0.841,
+     "lufs": -19.1
     },
     {
-     "file": "gun-fire-shotgun/shotgun-1.ogg",
-     "s": 0.8,
-     "rms": 0.0313,
-     "peak": 0.891
+     "file": "gun-fire-shotgun/p0t0e0.ogg",
+     "s": 0.719,
+     "rms": 0.0754,
+     "peak": 0.841,
+     "lufs": -19.7
     },
     {
-     "file": "gun-fire-shotgun/shotgun-2.ogg",
+     "file": "gun-fire-shotgun/p1t7e0.ogg",
      "s": 0.8,
-     "rms": 0.0315,
-     "peak": 0.891
+     "rms": 0.1483,
+     "peak": 0.841,
+     "lufs": -17.1
     },
     {
-     "file": "gun-fire-shotgun/shotgun-3.ogg",
+     "file": "gun-fire-shotgun/p0t4e0.ogg",
      "s": 0.8,
-     "rms": 0.0293,
-     "peak": 0.891
+     "rms": 0.1146,
+     "peak": 0.841,
+     "lufs": -16.8
     },
     {
-     "file": "gun-fire-shotgun/shotty.ogg",
-     "s": 0.698,
-     "rms": 0.2196,
-     "peak": 0.891
+     "file": "gun-fire-shotgun/p0t6e0.ogg",
+     "s": 0.689,
+     "rms": 0.1412,
+     "peak": 0.841,
+     "lufs": -17.0
+    },
+    {
+     "file": "gun-fire-shotgun/p1t12e0.ogg",
+     "s": 0.419,
+     "rms": 0.1344,
+     "peak": 0.841,
+     "lufs": -18.0
+    },
+    {
+     "file": "gun-fire-shotgun/p1t8e0.ogg",
+     "s": 0.8,
+     "rms": 0.0736,
+     "peak": 0.841,
+     "lufs": -19.1
+    },
+    {
+     "file": "gun-fire-shotgun/p1t3e0.ogg",
+     "s": 0.8,
+     "rms": 0.1062,
+     "peak": 0.841,
+     "lufs": -15.4
     }
    ]
   },
   "gun.hit": {
-   "desc": "a round landing on a car",
+   "desc": "a round landing on a car or a structure",
    "clips": [
     {
-     "file": "gun-hit/impactgun-1.ogg",
-     "s": 0.6,
-     "rms": 0.1,
-     "peak": 0.808
+     "file": "gun-hit/p0t0e1.ogg",
+     "s": 0.7,
+     "rms": 0.0683,
+     "peak": 0.363,
+     "lufs": -20.0
     },
     {
-     "file": "gun-hit/impactgun-2.ogg",
-     "s": 0.6,
-     "rms": 0.1,
-     "peak": 0.854
+     "file": "gun-hit/p0t12e0.ogg",
+     "s": 0.449,
+     "rms": 0.0616,
+     "peak": 0.841,
+     "lufs": -22.8
     },
     {
-     "file": "gun-hit/impactgun-3.ogg",
-     "s": 0.6,
-     "rms": 0.1,
-     "peak": 0.746
+     "file": "gun-hit/p0t3e0.ogg",
+     "s": 0.7,
+     "rms": 0.0675,
+     "peak": 0.727,
+     "lufs": -20.0
     },
     {
-     "file": "gun-hit/impactgun-4.ogg",
-     "s": 0.6,
-     "rms": 0.1,
-     "peak": 0.852
+     "file": "gun-hit/p1t1e1.ogg",
+     "s": 0.344,
+     "rms": 0.0773,
+     "peak": 0.71,
+     "lufs": -20.0
+    },
+    {
+     "file": "gun-hit/p1t9e0.ogg",
+     "s": 0.474,
+     "rms": 0.0569,
+     "peak": 0.841,
+     "lufs": -21.3
+    },
+    {
+     "file": "gun-hit/p0t4e0.ogg",
+     "s": 0.385,
+     "rms": 0.0604,
+     "peak": 0.841,
+     "lufs": -21.5
+    },
+    {
+     "file": "gun-hit/p1t8e0.ogg",
+     "s": 0.7,
+     "rms": 0.069,
+     "peak": 0.841,
+     "lufs": -21.8
+    },
+    {
+     "file": "gun-hit/p0t4e1.ogg",
+     "s": 0.7,
+     "rms": 0.0533,
+     "peak": 0.572,
+     "lufs": -20.0
     }
    ]
   },
@@ -1750,34 +1735,74 @@
    "desc": "a round through a window",
    "clips": [
     {
-     "file": "gun-hit-glass/impactGlass_light_000.ogg",
-     "s": 0.21,
-     "rms": 0.1,
-     "peak": 0.777
+     "file": "gun-hit-glass/p0t1e0.ogg",
+     "s": 0.8,
+     "rms": 0.0589,
+     "peak": 0.816,
+     "lufs": -20.0
     },
     {
-     "file": "gun-hit-glass/impactGlass_light_001.ogg",
-     "s": 0.21,
-     "rms": 0.1,
-     "peak": 0.809
+     "file": "gun-hit-glass/p0t0e3.ogg",
+     "s": 0.459,
+     "rms": 0.0648,
+     "peak": 0.65,
+     "lufs": -20.0
     },
     {
-     "file": "gun-hit-glass/impactGlass_light_002.ogg",
-     "s": 0.21,
-     "rms": 0.1,
-     "peak": 0.806
+     "file": "gun-hit-glass/p0t12e0.ogg",
+     "s": 0.664,
+     "rms": 0.0935,
+     "peak": 0.579,
+     "lufs": -20.0
     },
     {
-     "file": "gun-hit-glass/impactGlass_light_003.ogg",
-     "s": 0.21,
-     "rms": 0.1,
-     "peak": 0.837
+     "file": "gun-hit-glass/p0t9e0.ogg",
+     "s": 0.384,
+     "rms": 0.0857,
+     "peak": 0.762,
+     "lufs": -20.0
     },
     {
-     "file": "gun-hit-glass/impactGlass_light_004.ogg",
-     "s": 0.21,
-     "rms": 0.1,
-     "peak": 0.726
+     "file": "gun-hit-glass/p0t3e0.ogg",
+     "s": 0.614,
+     "rms": 0.0731,
+     "peak": 0.746,
+     "lufs": -20.0
+    },
+    {
+     "file": "gun-hit-glass/p0t6e1.ogg",
+     "s": 0.8,
+     "rms": 0.0488,
+     "peak": 0.755,
+     "lufs": -20.0
+    },
+    {
+     "file": "gun-hit-glass/p0t4e0.ogg",
+     "s": 0.429,
+     "rms": 0.0661,
+     "peak": 0.841,
+     "lufs": -20.1
+    },
+    {
+     "file": "gun-hit-glass/p1t11e0.ogg",
+     "s": 0.514,
+     "rms": 0.0975,
+     "peak": 0.709,
+     "lufs": -20.0
+    },
+    {
+     "file": "gun-hit-glass/p0t7e0.ogg",
+     "s": 0.424,
+     "rms": 0.0744,
+     "peak": 0.841,
+     "lufs": -20.2
+    },
+    {
+     "file": "gun-hit-glass/p0t0e1.ogg",
+     "s": 0.419,
+     "rms": 0.0721,
+     "peak": 0.841,
+     "lufs": -20.9
     }
    ]
   },
@@ -1785,64 +1810,60 @@
    "desc": "a round into the road or the verge",
    "clips": [
     {
-     "file": "gun-hit-ground/impactMining_000.ogg",
-     "s": 0.5,
-     "rms": 0.0794,
-     "peak": 0.564
+     "file": "gun-hit-ground/p0t8e0.ogg",
+     "s": 0.429,
+     "rms": 0.0748,
+     "peak": 0.641,
+     "lufs": -22.0
     },
     {
-     "file": "gun-hit-ground/impactMining_001.ogg",
-     "s": 0.5,
-     "rms": 0.0794,
-     "peak": 0.612
+     "file": "gun-hit-ground/p0t9e0.ogg",
+     "s": 0.505,
+     "rms": 0.0547,
+     "peak": 0.841,
+     "lufs": -22.6
     },
     {
-     "file": "gun-hit-ground/impactMining_002.ogg",
-     "s": 0.5,
-     "rms": 0.0794,
-     "peak": 0.797
+     "file": "gun-hit-ground/p0t2e0.ogg",
+     "s": 0.259,
+     "rms": 0.0718,
+     "peak": 0.816,
+     "lufs": -22.0
     },
     {
-     "file": "gun-hit-ground/impactMining_003.ogg",
-     "s": 0.5,
-     "rms": 0.0794,
-     "peak": 0.763
+     "file": "gun-hit-ground/p0t11e0.ogg",
+     "s": 0.354,
+     "rms": 0.0597,
+     "peak": 0.834,
+     "lufs": -22.0
     },
     {
-     "file": "gun-hit-ground/impactMining_004.ogg",
-     "s": 0.5,
-     "rms": 0.0794,
-     "peak": 0.541
+     "file": "gun-hit-ground/p1t0e3.ogg",
+     "s": 0.6,
+     "rms": 0.0296,
+     "peak": 0.841,
+     "lufs": -26.6
     },
     {
-     "file": "gun-hit-ground/footstep_concrete_000.ogg",
-     "s": 0.106,
-     "rms": 0.0794,
-     "peak": 0.682
+     "file": "gun-hit-ground/p0t6e1.ogg",
+     "s": 0.369,
+     "rms": 0.0349,
+     "peak": 0.841,
+     "lufs": -26.7
     },
     {
-     "file": "gun-hit-ground/footstep_concrete_001.ogg",
-     "s": 0.108,
-     "rms": 0.0794,
-     "peak": 0.695
+     "file": "gun-hit-ground/p0t0e0.ogg",
+     "s": 0.204,
+     "rms": 0.1096,
+     "peak": 0.841,
+     "lufs": -25.9
     },
     {
-     "file": "gun-hit-ground/footstep_concrete_002.ogg",
-     "s": 0.113,
-     "rms": 0.0794,
-     "peak": 0.769
-    },
-    {
-     "file": "gun-hit-ground/footstep_concrete_003.ogg",
-     "s": 0.11,
-     "rms": 0.0794,
-     "peak": 0.685
-    },
-    {
-     "file": "gun-hit-ground/footstep_concrete_004.ogg",
-     "s": 0.114,
-     "rms": 0.0794,
-     "peak": 0.664
+     "file": "gun-hit-ground/p0t7e1.ogg",
+     "s": 0.269,
+     "rms": 0.0941,
+     "peak": 0.811,
+     "lufs": -22.0
     }
    ]
   },
@@ -2354,25 +2375,62 @@
   },
   "missile.launch": {
    "desc": "a missile leaving the rail",
-   "first": 1,
    "clips": [
     {
-     "file": "missile-launch/launch-thruster.ogg",
-     "s": 1.6,
-     "rms": 0.1393,
-     "peak": 0.891
+     "file": "missile-launch/p0t7e0.ogg",
+     "s": 1.559,
+     "rms": 0.1658,
+     "peak": 0.515,
+     "lufs": -15.0
     },
     {
-     "file": "missile-launch/launch-0.ogg",
-     "s": 1.6,
-     "rms": 0.1036,
-     "peak": 0.891
+     "file": "missile-launch/p1t9e1.ogg",
+     "s": 0.634,
+     "rms": 0.2096,
+     "peak": 0.648,
+     "lufs": -15.0
     },
     {
-     "file": "missile-launch/launch-1.ogg",
-     "s": 1.6,
-     "rms": 0.1504,
-     "peak": 0.891
+     "file": "missile-launch/p0t5e1.ogg",
+     "s": 1.859,
+     "rms": 0.1336,
+     "peak": 0.841,
+     "lufs": -16.2
+    },
+    {
+     "file": "missile-launch/p0t0e1.ogg",
+     "s": 0.924,
+     "rms": 0.106,
+     "peak": 0.841,
+     "lufs": -20.0
+    },
+    {
+     "file": "missile-launch/p0t6e0.ogg",
+     "s": 2.2,
+     "rms": 0.1224,
+     "peak": 0.655,
+     "lufs": -15.0
+    },
+    {
+     "file": "missile-launch/p1t8e0.ogg",
+     "s": 1.089,
+     "rms": 0.1272,
+     "peak": 0.773,
+     "lufs": -15.0
+    },
+    {
+     "file": "missile-launch/p0t15e2.ogg",
+     "s": 1.734,
+     "rms": 0.1659,
+     "peak": 0.841,
+     "lufs": -15.7
+    },
+    {
+     "file": "missile-launch/p1t14e2.ogg",
+     "s": 0.724,
+     "rms": 0.1582,
+     "peak": 0.841,
+     "lufs": -19.0
     }
    ]
   },

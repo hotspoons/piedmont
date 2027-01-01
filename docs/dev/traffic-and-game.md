@@ -162,7 +162,7 @@ mode, a spell, a weapon or a mark, by id and then by kind, so a new one has a pi
   panners, at most 28 of them and 20 loops, who gives way decided by `audio/voices.ts`. The player's mute is combined with
   the tab-hidden mute, never replaced by it.
 - **The bank** (`apps/game/public/sounds/`, made by `pipelines/sounds` from a sound-effect model's
-  takes and CC0 recordings) is organised by **slot**, named for what the game wants to
+  takes and the owner's tire recordings) is organised by **slot**, named for what the game wants to
   say (`tire.squeal.loop`, `crash.heavy`, `gun.fire`...); `SOUND_SLOTS` in
   `game/audio/soundbank.ts`, and a test checks the shipped bank has every one.
 - **Which clip:** `SoundBank.resolve(slot, scopes)` walks the thing's own document (a vehicle's or

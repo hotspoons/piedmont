@@ -194,7 +194,9 @@ def roofs_over(polys: list, site_dir: Path, frame) -> list:
     from shapely.strtree import STRtree
 
     b = []
-    for f in json.loads((site_dir / "osm.geojson").read_text())["features"]:
+    from .export import _osm_features
+
+    for f in _osm_features(site_dir):
         if f["properties"].get("building") and f["geometry"]["type"] in ("Polygon", "MultiPolygon"):
             g = shp_transform(lambda x, y, z=None: frame.from_wgs(x, y), shape(f["geometry"])).buffer(0)
             if not g.is_empty:

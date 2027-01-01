@@ -8,7 +8,7 @@ overrides, what plays when — is [docs/dev/specs/SOUNDS.md](../../docs/dev/spec
 - **`generate.py`** asks a sound-effect model for the takes that list wants and keeps them in `.cache/model/`.
 - **`bank.py`** cuts, measures and chooses among them, and writes the clips, the manifest, `report.json` (the figures of
   every candidate that passed, and why each of the others did not), `listen.json` and the game's `audio/slots.ts`.
-- **`build.py`** cuts the rest from recordings listed in `sources.json`: CC0 ones, and for the tires on dry road the owner's.
+- **`build.py`** cuts the tires on dry road from the owner's recordings. The crashes, guns, explosions and missile launch are made by the model, like the rest of the effects.
 - **`marks.json`** is what somebody listening threw out. `bank.py` never keeps it again.
 - **`apps/game/public/sounds/listen.html`** plays every take of every slot, and keeps a list of the bad ones. Numbers
   choose; ears have the last word.
@@ -22,13 +22,15 @@ $P pipelines/sounds/bank.py                     # judge, choose, write: everythi
 $P pipelines/sounds/bank.py step.gravel         # one slot
 $P pipelines/sounds/bank.py --trains            # does a tire of the bank sound like a train? SOUNDS.md, The tyres
 $P pipelines/sounds/bank.py --look              # spectrograms of what was kept, in .cache/look
-$P pipelines/sounds/build.py gun.fire           # the slots cut from recordings; --list has them
+$P pipelines/sounds/build.py tire.skid          # the tires on dry road, from the owner's recordings; --list has them
 ```
 
 ## The model
 
-Any server that answers `POST /v1/audio/speech` with a wav for `{model, ambient_sound, duration_seconds}`, as vLLM-Omni
-serves [MOSS-SoundEffect](https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect) (version 1; Apache 2.0). Say where it is
+Any server that lists its models at `GET /v1/models` and answers `POST /v1/audio/speech` with a wav for
+`{model, ambient_sound, duration_seconds}`, as vLLM-Omni serves
+[MOSS-SoundEffect](https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect) (version 1; Apache 2.0). `generate.py` reads the
+model id from `/v1/models` and sends that id to the speech route. Say where the server is
 in the environment or in `pipelines/sounds/.env.local`, which git ignores:
 
 ```

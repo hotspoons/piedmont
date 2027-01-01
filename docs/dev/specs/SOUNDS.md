@@ -13,7 +13,7 @@ vehicle, actor, etc. and feature it in the code editor."*
 ## The bank
 
 `apps/game/public/sounds/` — `bank.json` and a folder per slot. Most of it is made by a sound-effect model from
-descriptions and chosen by measurement; the crashes, guns and explosions are cut from CC0 recordings. How, with what and
+descriptions and chosen by measurement; the tires on dry road are the owner's recordings. How, with what and
 how to do it again is in `pipelines/sounds/README.md`; whose the clips are, in `CREDITS.md` beside them. The clips are
 mono `.ogg` with an `.mp3` twin for browsers that cannot decode Vorbis (Safari); the game picks by `canPlayType`, and
 fetches a clip when it is first wanted.
@@ -289,8 +289,7 @@ bank itself is under `public/`, so it ships with the app.
   actor, glass when a round meets a window (the hit test does not say what it hit).
 - A mounted weapon build's `audio.fire` is laid ahead of
   the vehicle's `gun.fire` (`playerWeaponSounds`); `audio.reload` still plays nothing.
-- A missile launch recording. The bank's is Kenney's thruster under a thump — there is no CC0
-  missile launch worth the name; Freesound has CC0 candidates (e.g. 211617, 854476) but downloading
-  needs an account, which is Rich's to log into.
+- A recorded missile launch. The bank's is made by the model from a description, as the other
+  weapon effects are.
 - Doppler on a missile's flight, a whoosh past the camera; wind at speed.
 - Safari has not been heard. The `.mp3` twin is the whole provision for it.
