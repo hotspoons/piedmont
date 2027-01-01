@@ -13,6 +13,7 @@ and the traps in each source. This page is the map.
 ```bash
 cd bake
 .venv/bin/python -m piedmont_bake fetch <slug>          # bake one site (or `all`); --skip lidar for a quick pass
+.venv/bin/python -m piedmont_bake world <slug>         # a large one: plan, every block, finalize, in one command; repeated, it goes on where it stopped
 .venv/bin/python -m piedmont_bake export <slug>         # rewrite web/ without fetching again
 .venv/bin/python -m piedmont_bake rebake <slug>         # a finished map with today's rules, staged and looked over (below)
 .venv/bin/python -m piedmont_bake waterways <slug>      # river banks and lakes from OSM again, and the water measured anew, in place
@@ -142,6 +143,19 @@ The world editor shards automatically above a 5 km half-width, in blocks of at m
 `"sharded": false|true` overrides. Sharding needs a Job runner (Kubernetes or Docker), and shards
 spread across nodes with topology spread constraints. A large block peaked near 139 GiB of memory
 on the reference cluster, which is what the default bake resources are sized for.
+
+### DC and Crofton from the repository
+
+`bake/sites.json` has both large maps: `dc-beltway` (everything inside the Capital Beltway) and `crofton-bowie-md` (the map of
+the public page). Nothing else is needed:
+
+```bash
+just bake-world dc-beltway --plan-only   # a minute: asks for the roads, says how many blocks
+just bake-world dc-beltway               # the whole map, into $PIEDMONT_DATA/sites/dc-beltway/web
+```
+
+A block took 15 to 51 GB of memory on the Beltway. `--max-side 5000 --max-shards 60` makes smaller ones, `--at-once 2` bakes
+two side by side. Their boundaries were drawn again from the finished maps of December 2026, so the edges differ a little.
 
 ### How long: the Capital Beltway
 

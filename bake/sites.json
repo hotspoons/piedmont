@@ -498,5 +498,192 @@
   "half_width_m": 400,
   "world": true,
   "tiled": true
+ },
+ {
+  "slug": "dc-beltway",
+  "name": "DC Beltway",
+  "kind": "network",
+  "primary": "I 95;I 495",
+  "all_streets": true,
+  "lat": 38.9065,
+  "lon": -77.03475,
+  "radius_m": 20700,
+  "boundary": [
+   [
+    -77.20364,
+    38.99343
+   ],
+   [
+    -77.20364,
+    39.02045
+   ],
+   [
+    -77.20019,
+    39.01144
+   ],
+   [
+    -77.16906,
+    39.01144
+   ],
+   [
+    -77.16906,
+    39.02045
+   ],
+   [
+    -77.146,
+    39.02045
+   ],
+   [
+    -77.146,
+    39.02815
+   ],
+   [
+    -76.90044,
+    39.02815
+   ],
+   [
+    -76.90044,
+    39.02045
+   ],
+   [
+    -76.85778,
+    39.02045
+   ],
+   [
+    -76.85433,
+    39.02815
+   ],
+   [
+    -76.85433,
+    38.99343
+   ],
+   [
+    -76.83534,
+    38.99343
+   ],
+   [
+    -76.83534,
+    38.8466
+   ],
+   [
+    -76.8428,
+    38.8466
+   ],
+   [
+    -76.8428,
+    38.82228
+   ],
+   [
+    -76.83534,
+    38.81957
+   ],
+   [
+    -76.87738,
+    38.81957
+   ],
+   [
+    -76.87738,
+    38.80156
+   ],
+   [
+    -76.88891,
+    38.80156
+   ],
+   [
+    -76.88891,
+    38.78489
+   ],
+   [
+    -76.92696,
+    38.78489
+   ],
+   [
+    -76.92696,
+    38.80156
+   ],
+   [
+    -76.95808,
+    38.80156
+   ],
+   [
+    -76.95808,
+    38.78489
+   ],
+   [
+    -77.01919,
+    38.78489
+   ],
+   [
+    -77.01919,
+    38.79255
+   ],
+   [
+    -77.05031,
+    38.79255
+   ],
+   [
+    -77.05031,
+    38.78489
+   ],
+   [
+    -77.21517,
+    38.78489
+   ],
+   [
+    -77.21517,
+    38.80156
+   ],
+   [
+    -77.2267,
+    38.80156
+   ],
+   [
+    -77.2267,
+    38.81057
+   ],
+   [
+    -77.23411,
+    38.81057
+   ],
+   [
+    -77.23411,
+    38.99343
+   ]
+  ],
+  "photos": [],
+  "heading_deg": null,
+  "note": "Everything inside the Capital Beltway and the streets along it. Large: `just bake-world dc-beltway` bakes it block by block. The boundary was drawn again from the finished map of December 2026."
+ },
+ {
+  "slug": "crofton-bowie-md",
+  "name": "Crofton, Odenton, Gambrills and Bowie",
+  "kind": "network",
+  "primary": "Crofton Parkway",
+  "all_streets": true,
+  "lat": 39.004,
+  "lon": -76.683,
+  "radius_m": 18100,
+  "boundary": [
+   [
+    -76.61311,
+    38.88104
+   ],
+   [
+    -76.61311,
+    39.13358
+   ],
+   [
+    -76.80975,
+    39.13358
+   ],
+   [
+    -76.80975,
+    38.88104
+   ]
+  ],
+  "photos": [],
+  "heading_deg": null,
+  "world": true,
+  "note": "The map of the public page. `just bake-world crofton-bowie-md` bakes it block by block. The boundary was drawn again from the finished map of December 2026."
  }
 ]

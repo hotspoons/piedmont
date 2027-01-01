@@ -116,6 +116,11 @@ bake-sites:
 bake-fetch slug="all" *args:
     cd bake && {{ py }} -u -m piedmont_bake fetch {{ slug }} {{ args }}
 
+# a whole world from its entry in bake/sites.json, block by block, in one command; the same command goes on where it stopped.
+# `just bake-world dc-beltway --plan-only` asks for the roads only; `--at-once 2` bakes two blocks side by side
+bake-world slug *args:
+    cd bake && {{ py }} -u -m piedmont_bake world {{ slug }} {{ args }}
+
 # rewrite the web/ layers + sites/index.json without re-fetching
 bake-export slug="all":
     cd bake && {{ py }} -m piedmont_bake export {{ slug }}

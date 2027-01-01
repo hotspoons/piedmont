@@ -514,6 +514,60 @@ def cmd_shard(a: argparse.Namespace) -> None:
     network.fetch_shard(_resolve_route(wanted[0], a.half_width), a.index, a.half_width, a.lidar_half_width, skip, DATA, CACHE)
 
 
+def cmd_world(a: argparse.Namespace) -> None:
+    """A whole world from its entry in sites.json, in one command: plan, every block, finalize.
+
+    Each step is a process of its own, so what a block took of the memory is given back. A block that is done is not done
+    again when the command is repeated, unless the plan is another or `--fresh` is given. One that fails ends the bake
+    before finalize, which would otherwise make a map with a hole in it.
+    """
+    import hashlib
+    import subprocess
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import shards
+
+    site = next((s for s in json.loads(SITES.read_text()) if s["slug"] == a.slug), None)
+    if site is None:
+        sys.exit(f"no site {a.slug!r} in {SITES}")
+    out = DATA / "sites" / a.slug
+    marks = out / "plan" / "done"
+    run = lambda *args: subprocess.run([sys.executable, "-u", "-m", "piedmont_bake", *map(str, args)]).returncode
+    key = hashlib.sha256(json.dumps([site, a.max_side, a.max_shards], sort_keys=True).encode()).hexdigest()[:16]
+    if a.fresh or not (marks / f"plan-{key}").exists() or shards.read_plan(out) is None:
+        if run("plan", a.slug, "--max-side", a.max_side, "--max-shards", a.max_shards):
+            sys.exit("plan failed")
+        marks.mkdir(parents=True, exist_ok=True)
+        for old in marks.iterdir():
+            old.unlink()
+        (marks / f"plan-{key}").touch()
+    n = shards.read_plan(out)["n"]
+    if a.plan_only:
+        return
+
+    def block(i: int) -> int | None:
+        if (marks / str(i)).exists():
+            print(f"block {i + 1} of {n}: done before", flush=True)
+            return None
+        print(f"block {i + 1} of {n}", flush=True)
+        if run("shard", a.slug, i, *(["--skip", a.skip] if a.skip else [])):
+            return i
+        (marks / str(i)).touch()
+        return None
+
+    with ThreadPoolExecutor(max(1, a.at_once)) as pool:
+        bad = [i for i in pool.map(block, range(n)) if i is not None]
+    if bad:
+        sys.exit(f"blocks {bad} failed; the same command goes on from there")
+    if run("finalize", a.slug, *([] if a.keep else ["--prune"])):
+        sys.exit("finalize failed; the same command tries it again")
+    if not a.keep:
+        # (the blocks are gone, so nothing may be taken for done the next time)
+        for old in marks.iterdir():
+            old.unlink()
+    print(f"{a.slug}: {out / 'web'}")
+
+
 def cmd_finalize(a: argparse.Namespace) -> None:
     """STEP 3 of a sharded bake: union the shards' tiles/pyramid/vectors, stitch the primary, export.
 
@@ -1132,6 +1186,16 @@ def main() -> None:
     sh.add_argument("--lidar-half-width", type=float, default=200.0, help="point-cloud road band half-width, metres")
     sh.add_argument("--skip", default="", help="comma list of dem,naip,lidar,geology,horizon")
     sh.set_defaults(fn=cmd_shard)
+    wo = sub.add_parser("world", help="a whole world in one command: plan, every block, finalize; goes on where it stopped")
+    wo.add_argument("slug")
+    wo.add_argument("--at-once", type=int, default=1, help="blocks side by side; each may take 15 to 50 GB of memory")
+    wo.add_argument("--max-side", type=float, default=8000.0, help="maximum side of a block, metres; smaller needs less memory")
+    wo.add_argument("--max-shards", type=int, default=36, help="cap on the number of blocks")
+    wo.add_argument("--skip", default="", help="comma list of dem,naip,lidar,geology,horizon")
+    wo.add_argument("--plan-only", action="store_true", help="only ask for the roads and say how many blocks there are")
+    wo.add_argument("--keep", action="store_true", help="keep the intermediates")
+    wo.add_argument("--fresh", action="store_true", help="do everything again")
+    wo.set_defaults(fn=cmd_world)
     fn = sub.add_parser("finalize", help="sharded bake step 3: union the shards and export the world")
     fn.add_argument("slug")
     fn.add_argument("--prune", action="store_true", help="drop the intermediates once web/ is written")
