@@ -31,6 +31,8 @@ Why, and what comes next: [PLAN-RUST-ENGINE.md](../docs/dev/specs/PLAN-RUST-ENGI
 
 ## Play
 
+`just dev` builds the page and serves it on :5185, with the maps in `$PIEDMONT_DATA/sites`. Open `http://localhost:5185/#<map>`.
+
 `W` is a baked map: `data/sites/<name>`, or its web address, or its name when `--data` says where maps are (a folder or an address with `sites/<name>` in it). What comes from an address is kept on the disk, up to 6 GB, and plays without a network as far as it was seen.
 `--memory` and `--card` are the MB that ground and houses may take.
 

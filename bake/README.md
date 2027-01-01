@@ -14,7 +14,7 @@ just bake-sites                       # ext/ref-driving/*.jpg -> sites.json
 just bake-fetch south-mountain-i70    # one site (or `all`); add `--skip lidar` for a quick pass
 just bake-report
 bake/.venv/bin/python -m piedmont_bake.verify        # every site: safe to publish?
-just dev                        # the viewer, :5185 (apps/game)
+just dev                        # the Rust game, :5185
 just bake-export                      # rewrite web/ layers + surface.json without refetching
 bake/.venv/bin/python -m piedmont_bake flora all     # backfill flora.json onto older bakes
 ```

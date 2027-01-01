@@ -3,7 +3,7 @@
 Looks at what `bake` baked, from above and from the driver's seat.
 
 ```bash
-just dev      # :5185 — reads data/sites straight off disk
+just dev-ts    # :5185 — the frozen TypeScript game; `just dev` is the Rust page
 just tunnel    # phone: devproxy :5190 + cloudflared quick tunnel
 ```
 

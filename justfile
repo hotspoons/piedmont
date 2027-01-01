@@ -1,6 +1,7 @@
 # piedmont — task recipes (https://just.systems)
 #
-#   apps/game              the game, the site editor (editor.html) and the world editor (world.html)   :5185
+#   rust/                  the game (native, and the page `just dev` serves)                         :5185
+#   apps/game              the frozen TypeScript game, the site editor and the world editor page
 #   bake/                  the world baker (Python, `python -m piedmont_bake`)
 #   services/worldeditor   the world editor's backend + MCP                                            :8780
 #   services/assetsvc      AI asset generation (flux, TRELLIS) behind one API                         :8770
@@ -30,8 +31,12 @@ arcade-bump ref:
 
 # --- dev loop ---------------------------------------------------------------
 
-# the game's dev server on :5185 (reads $PIEDMONT_DATA/sites straight off disk)
+# the Rust game on :5185: build the page, then serve it with $PIEDMONT_DATA/sites
 dev:
+    cd rust && JOBS="${JOBS:-$(nproc)}" QUICK="${QUICK:-1}" sh tools/build-web.sh && node tools/dev.mjs
+
+# the frozen TypeScript game and site editor on :5185 (apps/game)
+dev-ts:
     npm run dev -w apps/game
 
 # production build (typecheck + bundle) into apps/game/dist

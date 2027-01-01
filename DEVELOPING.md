@@ -62,12 +62,17 @@ directory, runs `npm install`, and creates the bake's venv (`bake/.venv`). Run i
 ## Run it
 
 ```bash
-just remote https://…   # :5186  the game, with data from a deployed world editor (nothing to bake)
-just dev                # :5185  the game, reading $PIEDMONT_DATA/sites straight off disk
+just remote https://…   # :5186  the TypeScript game, with data from a deployed world editor
+just dev                # :5185  the Rust game, reading $PIEDMONT_DATA/sites straight off disk
+just dev-ts             # :5185  the frozen TypeScript game and the site editor
 just worldeditor-svc    # :8780  the world editor service: worlds, bakes, MCP (local runner)
 just worldeditor-app    # :5212  the world editor page, proxying /api to :8780
 ```
 
+- `just dev` builds the Rust page (`rust/tools/build-web.sh`) and serves it. Open
+  `http://localhost:5185/#<world>` with any world in `$PIEDMONT_DATA/sites/index.json`. Options
+  such as `?mute` and `?at=<east>,<north>` go before the `#`. The console surface is
+  `window.piedmont`.
 - `just remote` needs the address of a deployment: `just remote https://<editor>`, or set
   `PIEDMONT_REMOTE_URL` once. Open `http://localhost:5186/#<world>` with any world in that
   deployment's `/sites/index.json`.
@@ -78,8 +83,8 @@ just worldeditor-app    # :5212  the world editor page, proxying /api to :8780
 - `just bake-fetch <slug>` runs the baker directly on an entry in `bake/sites.json`
   (`--skip lidar` for a quick pass); `just bake-export <slug>` rewrites the web layers without
   fetching again.
-- The game's address is `/#<world>?key=value&flag`; the dev server opens in the developer view.
-  The console surface is `window.piedmont`.
+- The TypeScript game's address is `/#<world>?key=value&flag`. Its console surface is
+  `window.piedmont`.
 
 `just` lists every recipe. `just tunnel` exposes the dev server to a phone through a Cloudflare
 quick tunnel.

@@ -18,10 +18,10 @@ What lives where in piedmont, and how the pieces talk. Each part has its own pag
 ```
 
 In development the two halves are two processes: Vite serves `apps/game` and proxies `/api` to the
-world editor service (`just worldeditor-svc` + `just worldeditor-app`), or serves `$PIEDMONT_DATA`
-straight off disk (`just dev`), or proxies a deployed editor (`just remote`). In a cluster they are
-one image: the world editor serves the built pages and the API from one origin, so the browser
-never knows two.
+world editor service (`just worldeditor-svc` + `just worldeditor-app`), or proxies a deployed editor
+(`just remote`). `just dev` builds the Rust page and serves it with `$PIEDMONT_DATA` straight off
+disk. In a cluster they are one image: the world editor serves the built pages and the API from one
+origin, so the browser never knows two.
 
 ## The game — `apps/game`
 
