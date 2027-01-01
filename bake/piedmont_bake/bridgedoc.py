@@ -346,7 +346,9 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
     man = json.loads((web / "manifest.json").read_text())
     frame = site_frame(site_dir)
     osm = site_dir / "osm.geojson"
-    features = json.loads(osm.read_text())["features"] if osm.exists() else []
+    from .osmjson import iter_features
+
+    features = iter_features(osm) if osm.exists() else []
     ground = _Ground(site_dir, frame)
     roads, box = _roads(man, web), man.get("bbox")
 

@@ -21,6 +21,7 @@ from shapely.geometry import LineString, Point, Polygon, shape
 from shapely.ops import transform as shp_transform
 
 from .geo import Frame
+from .osmjson import iter_features
 
 MIN_YARD = 60.0
 MIN_AREA = 15.0
@@ -30,6 +31,23 @@ DEFAULT_H = 6.0
 POI_KEYS = ("amenity", "shop", "tourism", "office", "leisure", "craft", "healthcare")
 # tagged, but not a place: parking bays and street furniture were 80% of the first run's POIs
 POI_NOISE = {"amenity=parking_space", "amenity=parking", "amenity=bench", "amenity=waste_basket", "amenity=bicycle_parking", "amenity=vending_machine", "amenity=charging_station", "amenity=shelter", "amenity=loading_dock", "leisure=pitch", "leisure=picnic_table", "amenity=parking_entrance"}
+#: a roof, a bridge, or anything OSM puts above or under the ground: the game stands every footprint on the earth
+NOT_A_BUILDING = {"roof", "bridge"}
+NOT_ON_THE_GROUND = {"roof", "bridge", "overhead", "underground"}
+
+
+def on_the_ground(tags: dict) -> bool:
+    """Whether this outline is a building that stands on the ground.
+
+    `building=roof` is a cover, open at the sides: drawn as a solid it fills the road and the railway under it
+    (Colesville Road at the Silver Spring tracks). A negative layer is under the ground. `layer` above 0 is not
+    enough on its own: the Capitol and a thousand other buildings of this map carry it and still stand on the street.
+    """
+    if tags.get("building") in NOT_A_BUILDING:
+        return False
+    if str(tags.get("layer") or "0").startswith("-"):
+        return False
+    return tags.get("location") not in NOT_ON_THE_GROUND
 
 
 def _to_site(geom, frame: Frame, ox: float, oy: float):
@@ -200,7 +218,7 @@ def derive(site_dir: Path) -> dict:
     ox, oy = site["frame"]["origin"]
     spine = json.loads((site_dir / "spine_utm.json").read_text())
     line = LineString([(x - ox, y - oy) for x, y in spine["coords"]])
-    feats = json.loads((site_dir / "osm.geojson").read_text())["features"]
+    osm = site_dir / "osm.geojson"
 
     def road_band_pos(pt: Point) -> tuple[float, float]:
         s = line.project(pt)
@@ -213,10 +231,29 @@ def derive(site_dir: Path) -> dict:
         return round(float(s), 1), round(float(lat), 1)
 
     buildings: list[dict] = []
+    landuse = []
+    poi_feats = []
     roofs = Roofs(site_dir, ox, oy)
-    for f in feats:
+    # One pass: the Beltway file does not fit beside the footprints if it is parsed whole, three times.
+    for f in iter_features(osm):
         p = f["properties"]
-        if "building" not in p or f["geometry"]["type"] != "Polygon":
+        kind = next((f"{k}={p[k]}" for k in POI_KEYS if k in p), None)
+        if kind and kind not in POI_NOISE:
+            poi_feats.append(f)
+        if "landuse" in p and f["geometry"]["type"] == "Polygon":
+            try:
+                g = _to_site(shape(f["geometry"]), frame, ox, oy)
+            except Exception:
+                g = None
+            if g is not None and not g.is_empty:
+                # what is GROWN there, when OSM says (Rich, 2026-09-21: "there is a farm at the end of my
+                # neighborhood where they grow usually corn and soy"). OSM tags it as `crop=maize;soybean`
+                # or `produce=*` on the farmland way; row detection from NAIP is not worth it, so where OSM
+                # is silent this stays null and the editor authors it.
+                crop = p.get("crop") or p.get("produce") or p.get("trees")
+                crops = [c.strip() for c in str(crop).split(";") if c.strip()] if crop else None
+                landuse.append({"class": p["landuse"], "ring": [[round(x, 1), round(y, 1)] for x, y in g.simplify(1.0).exterior.coords[:-1]], "area_m2": round(float(g.area), 1), "crop": crops, "name": p.get("name")})
+        if "building" not in p or f["geometry"]["type"] != "Polygon" or not on_the_ground(p):
             continue
         try:
             g = _to_site(shape(f["geometry"]), frame, ox, oy)
@@ -264,25 +301,6 @@ def derive(site_dir: Path) -> dict:
 
     doubt_lone_towers(buildings)
 
-    landuse = []
-    for f in feats:
-        p = f["properties"]
-        if "landuse" not in p or f["geometry"]["type"] != "Polygon":
-            continue
-        try:
-            g = _to_site(shape(f["geometry"]), frame, ox, oy)
-        except Exception:
-            continue
-        if g.is_empty:
-            continue
-        # what is GROWN there, when OSM says (Rich, 2026-09-21: "there is a farm at the end of my
-        # neighborhood where they grow usually corn and soy"). OSM tags it as `crop=maize;soybean`
-        # or `produce=*` on the farmland way; row detection from NAIP is not worth it, so where OSM
-        # is silent this stays null and the editor authors it.
-        crop = p.get("crop") or p.get("produce") or p.get("trees")
-        crops = [c.strip() for c in str(crop).split(";") if c.strip()] if crop else None
-        landuse.append({"class": p["landuse"], "ring": [[round(x, 1), round(y, 1)] for x, y in g.simplify(1.0).exterior.coords[:-1]], "area_m2": round(float(g.area), 1), "crop": crops, "name": p.get("name")})
-
     pois = []
     # POI → building containment used to be a linear scan of every footprint for every POI:
     # 8,137 POIs x 215,894 buildings on dc-metro = 1.76 billion `contains`, tens of minutes of the
@@ -291,11 +309,9 @@ def derive(site_dir: Path) -> dict:
     from shapely import STRtree
 
     tree = STRtree([b["_geom"] for b in buildings]) if buildings else None
-    for f in feats:
+    for f in poi_feats:
         p = f["properties"]
         kind = next((f"{k}={p[k]}" for k in POI_KEYS if k in p), None)
-        if not kind or kind in POI_NOISE:
-            continue
         try:
             g = _to_site(shape(f["geometry"]), frame, ox, oy)
         except Exception:

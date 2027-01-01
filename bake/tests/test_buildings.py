@@ -50,6 +50,14 @@ def _make_site(root: Path) -> Path:
     return site
 
 
+def _make_site_with(root: Path, extra: list[dict]) -> Path:
+    site = _make_site(root)
+    gj = json.loads((site / "osm.geojson").read_text())
+    gj["features"].extend(extra)
+    (site / "osm.geojson").write_text(json.dumps(gj))
+    return site
+
+
 class DerivePoiTest(unittest.TestCase):
     def test_poi_is_attributed_to_the_footprint_that_contains_it(self):
         with tempfile.TemporaryDirectory() as d:
@@ -64,6 +72,29 @@ class DerivePoiTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             out = buildings.derive(_make_site(Path(d)))
             self.assertIn("amenity", out["buildings"][0]["tags"])
+
+
+class GroundBuildingTest(unittest.TestCase):
+    def test_a_roof_a_bridge_and_what_is_under_the_ground_are_not_stood_on_the_street(self):
+        frame = Frame.at(LON, LAT)
+        ox, oy = frame.origin
+        extra = [
+            {"type": "Feature", "properties": {"building": "roof", "layer": "1", "name": "Canopy"}, "geometry": _poly(frame, ox + 20, oy + 60, 10)},
+            {"type": "Feature", "properties": {"building": "bridge"}, "geometry": _poly(frame, ox + 60, oy + 60, 8)},
+            {"type": "Feature", "properties": {"building": "parking", "layer": "-1"}, "geometry": _poly(frame, ox + 100, oy + 60, 8)},
+            {"type": "Feature", "properties": {"building": "apartments", "location": "roof"}, "geometry": _poly(frame, ox + 140, oy + 60, 8)},
+            {"type": "Feature", "properties": {"building": "office", "layer": "1", "name": "On a podium"}, "geometry": _poly(frame, ox + 180, oy + 20, 8)},
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            out = buildings.derive(_make_site_with(Path(d), extra))
+            names = {b["tags"].get("name") for b in out["buildings"]}
+            kinds = {b["tags"].get("building") for b in out["buildings"]}
+            self.assertEqual(out["summary"]["buildings"], 3)
+            self.assertNotIn("Canopy", names)
+            self.assertNotIn("roof", kinds)
+            self.assertNotIn("bridge", kinds)
+            self.assertNotIn("parking", kinds)
+            self.assertIn("On a podium", names)
 
 
 if __name__ == "__main__":
