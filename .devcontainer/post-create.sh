@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Set up the dev environment for piedmont: the game (Vite/TypeScript + three.js), the world baker
-# (Python + GDAL), the services, and the deploy tools (Docker, kubectl, Helm). Based on
-# siomporas-arcade's post-create.sh. Idempotent — safe to re-run.
+# Set up the dev environment for piedmont: the game (Vite/TypeScript + three.js), the Rust
+# engine, the world baker (Python + GDAL), the services, and the deploy tools (Docker, kubectl,
+# Helm). Based on siomporas-arcade's post-create.sh. Idempotent — safe to re-run.
 set -euo pipefail
 
 # just: the task runner (recipes live in ./justfile).
@@ -106,6 +106,11 @@ if ! command -v cloudflared >/dev/null 2>&1; then
         && chmod +x /tmp/cloudflared && sudo mv /tmp/cloudflared /usr/local/bin/cloudflared) \
         || echo "WARN: cloudflared install failed — 'just tunnel' will not work"
 fi
+
+# The Rust engine: rustup, wasm, nightly for threaded wasm, native libraries, and machine.sh.
+# Debian's rustc is too old (rust/README.md asks for 1.99 or later). Re-run: bash .devcontainer/rust.sh
+_HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+bash "$_HERE/rust.sh"
 
 # opencode and OpenChamber are not here: .devcontainer/opencode.sh, the onCreateCommand, so they are
 # ready before the editor connects.

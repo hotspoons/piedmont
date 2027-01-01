@@ -31,6 +31,7 @@ and people working in this repository, including long tests against a real GPU.
 
 - Node 24 (the `typescript-node:24` image, Debian trixie) and `just`;
 - Python 3 with GDAL for the bake (PDAL where Debian packages it; the bake does not need it);
+- the Rust engine's build chain: rustup with a stable compiler of 1.99 or later, `wasm32-unknown-unknown`, nightly with `rust-src` for the threaded wasm, the native libraries the game links or loads (Vulkan, including Mesa's lavapipe), and `rust/tools/machine.sh` (mold, sccache, nextest, wasm-bindgen). Re-run with `bash .devcontainer/rust.sh`;
 - its own Docker daemon (Docker CE via docker-in-docker) for building the images and running the
   compose stack, plus `kubectl`, Helm and `cloudflared`;
 - headless Chromium for the probes (`just browser` reinstalls it);
@@ -46,7 +47,7 @@ The forwarded ports are 5185 (the game), 5186 (the game against remote data), 52
 editor page), 8780 (the world editor service and MCP) and 8770 (the asset service). The post-create
 step runs `npm run setup` for you.
 
-Without the container you need Node 24, git, Python 3 with `venv`, and `gdal-bin`.
+Without the container you need Node 24, git, Python 3 with `venv`, `gdal-bin`, and the Rust chain in [rust/README.md](rust/README.md) (`bash .devcontainer/rust.sh` installs it on Debian).
 
 **Then, on a fresh clone:**
 

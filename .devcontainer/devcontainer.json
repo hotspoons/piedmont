@@ -3,7 +3,8 @@
 	// Based on siomporas-arcade's container (same image, bind mounts, cross-platform
 	// initializeCommand, post-create.sh and Blender build volume), extended for everything piedmont
 	// builds and tests: Docker-in-Docker for the compose stack and the images, kubectl + Helm for the
-	// cluster, and the bake's Python/GDAL/PDAL toolchain (post-create.sh).
+	// cluster, the bake's Python/GDAL/PDAL toolchain, and the Rust engine's build chain
+	// (post-create.sh, rust.sh).
 	// Node 24, the active LTS (22 is maintenance-only, to April 2027). The image is Debian trixie.
 	"image": "mcr.microsoft.com/devcontainers/typescript-node:24",
 	"features": {
@@ -88,6 +89,7 @@
 				"slevesque.shader",
 				"anthropic.claude-code",
 				"ms-python.python",
+				"rust-lang.rust-analyzer",
 				"redhat.vscode-yaml",
 				"ms-kubernetes-tools.vscode-kubernetes-tools",
 				"ms-azuretools.vscode-docker",
