@@ -53,8 +53,9 @@ class AskTest(unittest.TestCase):
 
     def test_the_elevation_catalogue_survives_a_504(self):
         item = {"title": "t", "publicationDate": "2020", "downloadURL": "https://x/a.tif"}
-        with mock.patch.object(dem, "session", answers(R(504), R(200, {"items": [item]}))):
-            self.assertEqual(dem.discover_1m(-77, 38, -76.9, 38.1), [item])
+        with mock.patch.object(dem, "discover_1m_bucket", side_effect=RuntimeError("bucket down")):
+            with mock.patch.object(dem, "session", answers(R(504), R(200, {"items": [item]}))):
+                self.assertEqual(dem.discover_1m(-77, 38, -76.9, 38.1), [item])
 
 
 if __name__ == "__main__":

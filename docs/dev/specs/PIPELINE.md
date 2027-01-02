@@ -114,10 +114,11 @@ polygon, `ident`).
 
 ### 1.4 Bare earth (`dem.py`)
 
-TNM API product search `Digital Elevation Model (DEM) 1 meter`, GeoTIFF, over the road-band bbox in
-WGS84; tiles sorted oldest→newest so `gdalwarp` paints the newest on top. Downloads go to the
-`prd-tnm` S3 mirror first (5× faster than rockyweb) and fall back to the catalogued URL, cached
-under `data/cache/usgs1m/` so neighbouring sites share 300 MB tiles. `gdalwarp -t_srs UTM -tr 1 1
+The 1 m tiles are 10 km squares named `USGS_1M_<zone>_x<x>y<y>_<project>.tif`. The bake turns the
+site box into those cell names and reads each project's tile list from the `prd-tnm` bucket, cached
+under `data/cache/usgs1m/bucket-index.json`. The USGS catalogue is asked only when that index cannot
+be read. Tiles are sorted oldest→newest so `gdalwarp` paints the newest on top. Downloads come from
+the bucket, cached under `data/cache/usgs1m/` so neighbouring sites share 300 MB tiles. `gdalwarp -t_srs UTM -tr 1 1
 -r bilinear -dstnodata -9999` → `dem_1m.tif`. The DEM is the **bare earth**: the vendor removed
 every bridge deck, tree and building, which is exactly why the point cloud is fetched too.
 

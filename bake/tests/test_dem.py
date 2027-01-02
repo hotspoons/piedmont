@@ -19,6 +19,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from piedmont_bake import dem  # noqa: E402
@@ -181,6 +182,29 @@ class DedupeTest(unittest.TestCase):
         with rasterio.open(path, "w", driver="GTiff", width=10, height=10, count=1, dtype="float32", nodata=-9999.0, transform=from_origin(0, 10, 1, 1)) as d:
             d.write(a, 1)
         self.assertAlmostEqual(dem.valid_fraction(path), 0.5)
+
+
+class BucketDiscoveryTest(unittest.TestCase):
+    def test_park_city_lands_on_the_named_cells(self):
+        cells = dem.cells_covering(-111.62, 40.55, -111.40, 40.72)
+        self.assertIn((12, 45, 449), cells)
+        self.assertIn((12, 44, 449), cells)
+
+    def test_a_project_date_reads_the_year_in_the_name(self):
+        self.assertEqual(dem._project_date("NV_USFSR4_D23"), "2023-01-01")
+        self.assertEqual(dem._project_date("UT_FEMAHQ_2018_D18"), "2018-01-01")
+        self.assertEqual(dem._project_date("MD_Central_Processing_D24"), "2024-01-01")
+
+    def test_the_bucket_answers_without_the_catalogue(self):
+        item = {"title": "USGS_1M_12_x45y449_NV_USFSR4_D23.tif", "downloadURL": "https://bucket/t.tif", "publicationDate": "2023-01-01", "zone": 12}
+        with mock.patch.object(dem, "discover_1m_bucket", return_value=[item]):
+            with mock.patch.object(dem.net, "ask_json", side_effect=AssertionError("catalogue")):
+                self.assertEqual(dem.discover_1m(-111.53, 40.62, -111.52, 40.63), [item])
+
+    def test_the_same_cell_name_in_another_zone_is_a_different_tile(self):
+        utah = {"title": "USGS_1M_12_x45y449_NV_USFSR4_D23.tif", "zone": 12}
+        other = {"title": "USGS_1M_18_x45y449_somewhere.tif", "zone": 18}
+        self.assertNotEqual(dem._tile_of(utah), dem._tile_of(other))
 
 
 class SweepTest(unittest.TestCase):

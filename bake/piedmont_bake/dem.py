@@ -11,6 +11,7 @@ or a tree, and the road on a bridge is exactly where DEM and driving surface dis
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -119,7 +120,9 @@ def _tile_of(it: dict) -> tuple[int, int] | None:
     for s in (it.get("title"), it.get("downloadURL")):
         m = _TILE_RE.search(s or "")
         if m:
-            return int(m.group(1)), int(m.group(2))
+            xy = (int(m.group(1)), int(m.group(2)))
+            # A bucket item carries its zone: the same x/y names a different square in another zone.
+            return (int(it["zone"]), *xy) if it.get("zone") else xy
     return None
 
 
@@ -164,17 +167,234 @@ def _newest_per_tile(items: list[dict]) -> list[dict]:
     return kept
 
 
-def discover_1m(w: float, s: float, e: float, n: float, dataset: str = ONE_METRE) -> list[dict]:
-    items = net.ask_json(
-        session, "get", TNM,
-        params={"datasets": dataset, "bbox": f"{w},{s},{e},{n}", "prodFormats": "GeoTIFF", "outputFormat": "JSON", "max": 100},
-        timeout=90,
-    ).get("items", [])
+#: The 1 m tiles are 10 km squares, and the file name carries the square: USGS_1M_12_x45y449_….
+#: The project suffix is the part the name does not give away, so the bucket's own project lists
+#: are the index. tnmaccess.nationalmap.gov is the catalogue those lists replace; it answered
+#: HTTP 504 for minutes at a time during the Park City bake (2027-01-02).
+BUCKET = "https://prd-tnm.s3.amazonaws.com/"
+PROJECTS = "StagedProducts/Elevation/1m/Projects/"
+INDEX_MAX_AGE_S = 14 * 24 * 3600
+_TILE_FILE = re.compile(r"USGS_(?:1M_(\d+)_|1m_|one_meter_)x(\d+)y(\d+)_", re.I)
+
+
+def _project_date(project: str) -> str:
+    """A sortable date from the project name. D23 and B22 are 2023 and 2022; a bare 2018 is itself."""
+    years = [int(y) for y in re.findall(r"(?:19|20)\d{2}", project)]
+    years += [2000 + int(y) for y in re.findall(r"[DB](\d{2})(?:_|$)", project)]
+    return f"{max(years)}-01-01" if years else ""
+
+
+def _utm_zone(lon: float) -> int:
+    return int((lon + 180.0) // 6.0) + 1
+
+
+def cells_covering(w: float, s: float, e: float, n: float) -> set[tuple[int, int, int]]:
+    """The 10 km cells, as (zone, x, y), whose squares meet this WGS84 box.
+
+    x and y are the UTM easting and northing divided by 10 km, which is how the file names are
+    written. A box that crosses a zone boundary is read in both zones: a tile on the line is
+    published in each.
+    """
+    from pyproj import Transformer
+
+    zones = {_utm_zone(w), _utm_zone(e), _utm_zone((w + e) / 2.0)}
+    # within half a degree of a zone line, the neighbouring zone's copy of the edge tile counts too
+    for lon in (w, e):
+        edge = -180.0 + 6.0 * _utm_zone(lon)
+        if abs(lon - edge) < 0.5 or abs(lon - (edge - 6.0)) < 0.5:
+            zones.update({_utm_zone(lon) - 1, _utm_zone(lon) + 1})
+    zones = {z for z in zones if 1 <= z <= 60}
+    cells: set[tuple[int, int, int]] = set()
+    steps = 12
+    for zone in sorted(zones):
+        tf = Transformer.from_crs(4326, 26900 + zone, always_xy=True)
+        xs, ys = [], []
+        for i in range(steps + 1):
+            lon = w + (e - w) * i / steps
+            for lat in (s, n, (s + n) / 2.0):
+                x, y = tf.transform(lon, lat)
+                xs.append(x)
+                ys.append(y)
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        x = x0
+        while x <= x1 + 1:
+            y = y0
+            while y <= y1 + 1:
+                cells.add((zone, int(x // 10000), int(y // 10000)))
+                y += 5000.0
+            x += 5000.0
+        cells.add((zone, int(x1 // 10000), int(y1 // 10000)))
+    return cells
+
+
+def _s3_text(url: str) -> str:
+    r = session.get(url, timeout=60)
+    r.raise_for_status()
+    return r.text
+
+
+def _project_names() -> list[str]:
+    xml = _s3_text(f"{BUCKET}?list-type=2&prefix={PROJECTS}&delimiter=/")
+    names = []
+    for prefix in re.findall(r"<Prefix>([^<]+)</Prefix>", xml):
+        if prefix != PROJECTS and prefix.startswith(PROJECTS):
+            names.append(prefix[len(PROJECTS):].strip("/"))
+    if not names:
+        raise RuntimeError("the elevation bucket listed no 1 m projects")
+    return names
+
+
+def _project_tiles(project: str) -> list[str]:
+    """Every tile URL a project publishes. The link list is one request; a missing list is a prefix listing."""
+    link = f"{BUCKET}{PROJECTS}{project}/0_file_download_links.txt"
+    r = session.get(link, timeout=60)
+    if r.status_code == 200 and r.text.strip():
+        return [line.strip() for line in r.text.splitlines() if line.strip().endswith(".tif")]
+    xml = _s3_text(f"{BUCKET}?list-type=2&prefix={PROJECTS}{project}/TIFF/&max-keys=1000")
+    return [BUCKET + key for key in re.findall(r"<Key>([^<]+\.tif)</Key>", xml)]
+
+
+def bucket_index(cache: Path) -> dict[str, list[dict]]:
+    """Cell key `zone/x/y` to every vintage of that tile on the bucket, cached under `cache`."""
+    path = cache / "usgs1m" / "bucket-index.json"
+    if path.exists() and time.time() - path.stat().st_mtime < INDEX_MAX_AGE_S:
+        return json.loads(path.read_text())
+    from concurrent.futures import ThreadPoolExecutor
+
+    index: dict[str, list[dict]] = {}
+    projects = _project_names()
+    print(f"  dem     indexing {len(projects)} elevation projects on the bucket", flush=True)
+
+    def one(project: str) -> tuple[str, list[str]]:
+        try:
+            return project, _project_tiles(project)
+        except Exception as exc:  # one project's list missing is not the index failing
+            print(f"  dem     {project}: no tile list ({exc})", flush=True)
+            return project, []
+
+    with ThreadPoolExecutor(16) as pool:
+        for project, urls in pool.map(one, projects):
+            date = _project_date(project)
+            for url in urls:
+                name = url.rsplit("/", 1)[-1]
+                m = _TILE_FILE.search(name)
+                if not m:
+                    continue
+                zone = int(m.group(1)) if m.group(1) else 0
+                key = f"{zone}/{int(m.group(2))}/{int(m.group(3))}"
+                index.setdefault(key, []).append({"title": name, "downloadURL": url, "publicationDate": date, "project": project})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.part")
+    tmp.write_text(json.dumps(index))
+    tmp.replace(path)
+    return index
+
+
+def _tile_meta(cache: Path) -> dict:
+    path = cache / "usgs1m" / "tile-meta.json"
+    if path.exists():
+        return json.loads(path.read_text())
+    return {}
+
+
+def _save_tile_meta(cache: Path, meta: dict) -> None:
+    path = cache / "usgs1m" / "tile-meta.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.part")
+    tmp.write_text(json.dumps(meta))
+    tmp.replace(path)
+
+
+def _crs_zone(url: str) -> int:
+    """The UTM zone a tile is published in, read from its header. 0 when the header has none."""
+    import rasterio
+
+    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
+        with rasterio.open("/vsicurl/" + url) as d:
+            epsg = d.crs.to_epsg() if d.crs is not None else None
+    if epsg is None:
+        return 0
+    if 26901 <= epsg <= 26960 or 32601 <= epsg <= 32660:
+        return epsg % 100
+    return 0
+
+
+def _stamp(url: str) -> str:
+    """The tile's own modification time. The bucket's Last-Modified is the day the copy was refreshed."""
+    r = session.head(url, timeout=30)
+    r.raise_for_status()
+    raw = r.headers.get("x-amz-meta-mtime")
+    if raw:
+        return time.strftime("%Y-%m-%d", time.gmtime(float(raw)))
+    return ""
+
+
+def discover_1m_bucket(w: float, s: float, e: float, n: float, cache: Path) -> list[dict]:
+    """The 1 m products covering this box, from the bucket index and the tile names.
+
+    A cell name is not unique across the country: x45y449 exists in several zones. A file whose
+    name carries the zone is kept only for that zone. An older file whose name does not is kept
+    only when its header says this zone. The vintage order is the file's own modification time,
+    which is the date the catalogue used to report.
+    """
+    index = bucket_index(cache)
+    meta = _tile_meta(cache)
+    dirty = False
+    items = []
+    seen = set()
+    for zone, x, y in cells_covering(w, s, e, n):
+        candidates = list(index.get(f"{zone}/{x}/{y}", []))
+        for it in index.get(f"0/{x}/{y}", []):
+            got = meta.get(it["downloadURL"], {})
+            if "zone" not in got:
+                got = {**got, "zone": _crs_zone(it["downloadURL"])}
+                meta[it["downloadURL"]] = got
+                dirty = True
+            if int(got["zone"]) == zone:
+                candidates.append(it)
+        for it in candidates:
+            if it["downloadURL"] in seen:
+                continue
+            got = meta.get(it["downloadURL"], {})
+            if "date" not in got:
+                got = {**got, "date": _stamp(it["downloadURL"])}
+                meta[it["downloadURL"]] = got
+                dirty = True
+            seen.add(it["downloadURL"])
+            items.append({**it, "zone": zone, "publicationDate": got["date"] or it.get("publicationDate", "")})
+    if dirty:
+        _save_tile_meta(cache, meta)
+    items.sort(key=lambda it: it.get("publicationDate", ""))
+    return items
+
+
+def _cache_dir(cache: Path | None) -> Path:
+    if cache is not None:
+        return cache
+    return Path(os.environ.get("PIEDMONT_DATA", "data")) / "cache"
+
+
+def discover_1m(w: float, s: float, e: float, n: float, dataset: str = ONE_METRE, cache: Path | None = None) -> list[dict]:
+    items: list[dict] = []
+    if dataset == ONE_METRE:
+        try:
+            items = discover_1m_bucket(w, s, e, n, _cache_dir(cache))
+            if items:
+                print(f"  dem     {len(items)} bucket products over {len(cells_covering(w, s, e, n))} cells", flush=True)
+        except Exception as exc:
+            print(f"  dem     bucket index unavailable ({exc}); asking the elevation catalogue", flush=True)
+            items = []
+    if not items:
+        items = net.ask_json(
+            session, "get", TNM,
+            params={"datasets": dataset, "bbox": f"{w},{s},{e},{n}", "prodFormats": "GeoTIFF", "outputFormat": "JSON", "max": 100},
+            timeout=90,
+        ).get("items", [])
     items.sort(key=lambda it: it.get("publicationDate", ""))  # newest LAST: gdalwarp paints later inputs on top
     kept = _newest_per_tile(items)
     discover_1m.last_items = items  # every vintage, for fetch_dem's coverage fallback
     if len(kept) < len(items):
-        print(f"  dem     {len(items)} TNM products -> {len(kept)} tiles (newest vintage per tile)", flush=True)
+        print(f"  dem     {len(items)} products -> {len(kept)} tiles (newest vintage per tile)", flush=True)
     return kept
 
 
@@ -265,7 +485,7 @@ def fetch_dem(frame: Frame, bbox: tuple[float, float, float, float], out: Path, 
     w, s, e, n = frame.bbox_wgs(*bbox)
     items, native = [], 1.0
     for dataset, res in LADDER:
-        items = discover_1m(w, s, e, n, dataset)
+        items = discover_1m(w, s, e, n, dataset, cache)
         if items:
             native = res
             if res > 1.0:
