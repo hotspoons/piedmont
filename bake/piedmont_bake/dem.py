@@ -188,12 +188,27 @@ def _utm_zone(lon: float) -> int:
     return int((lon + 180.0) // 6.0) + 1
 
 
+def _named_cells(x0: float, y0: float, x1: float, y1: float) -> set[tuple[int, int]]:
+    """The USGS 1 m tile names whose squares meet this UTM box.
+
+    The name's x is the tile's west edge, in units of 10 km: `x44` covers easting 440 000–450 000.
+    The name's y is the tile's north edge: `y449` covers northing 4 480 000–4 490 000. Taking y as
+    the northing divided by 10 km names the tile one row south, and a box above that tile's north
+    edge then warps to nothing.
+    """
+    import math
+
+    # The published squares overlap by a few metres; a box that only grazes an edge still needs that tile.
+    x0, y0, x1, y1 = x0 - 10.0, y0 - 10.0, x1 + 10.0, y1 + 10.0
+    xa, xb = math.floor(x0 / 10000.0), math.floor((x1 - 1e-6) / 10000.0)
+    ya, yb = math.ceil(y0 / 10000.0 - 1e-9), math.ceil(y1 / 10000.0 - 1e-9)
+    return {(int(x), int(y)) for x in range(int(xa), int(xb) + 1) for y in range(int(ya), int(yb) + 1)}
+
+
 def cells_covering(w: float, s: float, e: float, n: float) -> set[tuple[int, int, int]]:
     """The 10 km cells, as (zone, x, y), whose squares meet this WGS84 box.
 
-    x and y are the UTM easting and northing divided by 10 km, which is how the file names are
-    written. A box that crosses a zone boundary is read in both zones: a tile on the line is
-    published in each.
+    A box that crosses a zone boundary is read in both zones: a tile on the line is published in each.
     """
     from pyproj import Transformer
 
@@ -216,14 +231,7 @@ def cells_covering(w: float, s: float, e: float, n: float) -> set[tuple[int, int
                 xs.append(x)
                 ys.append(y)
         x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
-        x = x0
-        while x <= x1 + 1:
-            y = y0
-            while y <= y1 + 1:
-                cells.add((zone, int(x // 10000), int(y // 10000)))
-                y += 5000.0
-            x += 5000.0
-        cells.add((zone, int(x1 // 10000), int(y1 // 10000)))
+        cells.update((zone, x, y) for x, y in _named_cells(x0, y0, x1, y1))
     return cells
 
 
@@ -481,7 +489,12 @@ def fetch_dem(frame: Frame, bbox: tuple[float, float, float, float], out: Path, 
         print(f"  dem     swept {swept} abandoned .part file(s)", flush=True)
     # only a cached DEM that COVERS this bbox is reused; see rastercache.py for the wall it built
     if rastercache.reuse(out, frame.crs, bbox, "dem"):
-        return {"file": out.name, "cached": True}
+        # A lattice of the right extent can still be empty: the cell name one row off warps to nodata,
+        # and the extent check would keep that file for every later run.
+        if valid_fraction(out) >= 0.01:
+            return {"file": out.name, "cached": True}
+        print("  dem     cached lattice has no heights; fetching again", flush=True)
+        out.unlink()
     w, s, e, n = frame.bbox_wgs(*bbox)
     items, native = [], 1.0
     for dataset, res in LADDER:
@@ -544,6 +557,8 @@ def fetch_dem(frame: Frame, bbox: tuple[float, float, float, float], out: Path, 
         subprocess.run([*warp, *[str(t) for t in tiles], str(out)], check=True)
         covered = valid_fraction(out)
         items = [*older, *items]
+    if covered < 0.01:
+        raise RuntimeError(f"the elevation tiles left {out} with no heights ({covered * 100:.1f} % of the lattice)")
     if covered < 0.5:
         print(f"  dem     WARNING: only {covered * 100:.1f} % of the lattice has data after every vintage", flush=True)
     return {

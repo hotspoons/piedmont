@@ -187,8 +187,15 @@ class DedupeTest(unittest.TestCase):
 class BucketDiscoveryTest(unittest.TestCase):
     def test_park_city_lands_on_the_named_cells(self):
         cells = dem.cells_covering(-111.62, 40.55, -111.40, 40.72)
-        self.assertIn((12, 45, 449), cells)
+        # y449 covers northing 4 480 000–4 490 000. The town centre is northing 4 497 595, on y450.
+        self.assertIn((12, 45, 450), cells)
         self.assertIn((12, 44, 449), cells)
+        self.assertNotIn((12, 45, 448), cells)
+
+    def test_a_box_north_of_a_tile_asks_for_the_next_row(self):
+        # Shard 5 of the Park City world sits at northing 4 490 200–4 495 820. y449 ends at 4 490 006.
+        cells = dem._named_cells(445110.0, 4490200.0, 450470.0, 4495820.0)
+        self.assertEqual(cells, {(44, 450), (45, 450)})
 
     def test_a_project_date_reads_the_year_in_the_name(self):
         self.assertEqual(dem._project_date("NV_USFSR4_D23"), "2023-01-01")

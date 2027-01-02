@@ -114,8 +114,9 @@ polygon, `ident`).
 
 ### 1.4 Bare earth (`dem.py`)
 
-The 1 m tiles are 10 km squares named `USGS_1M_<zone>_x<x>y<y>_<project>.tif`. The bake turns the
-site box into those cell names and reads each project's tile list from the `prd-tnm` bucket, cached
+The 1 m tiles are 10 km squares named `USGS_1M_<zone>_x<x>y<y>_<project>.tif`. `x` is the square's
+west edge and `y` its north edge, in units of 10 km: `y449` covers northing 4 480 000–4 490 000.
+The bake turns the site box into those cell names and reads each project's tile list from the `prd-tnm` bucket, cached
 under `data/cache/usgs1m/bucket-index.json`. The USGS catalogue is asked only when that index cannot
 be read. Tiles are sorted oldest→newest so `gdalwarp` paints the newest on top. Downloads come from
 the bucket, cached under `data/cache/usgs1m/` so neighbouring sites share 300 MB tiles. `gdalwarp -t_srs UTM -tr 1 1
