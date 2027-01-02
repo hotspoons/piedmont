@@ -77,6 +77,27 @@ def test_a_road_ending_on_a_bridge_goes_by_the_road_that_goes_on(tmp_path):
     assert [r["kind"] for r in rec] == ["bridge"] and (rec[0]["s_start"], rec[0]["s_end"]) == (100.0, 200.0)
 
 
+def test_without_a_surface_a_real_deck_stays_and_a_held_fill_does_not(tmp_path):
+    """A pruned map has no lidar surface. The ends of a bridge are on the ground again, so the deck
+    cannot be a line between them. A span already at a deck's height keeps it; a span the old fill
+    held tens of metres up is put at a road's clearance."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    from shapely.geometry import LineString
+
+    n = 80
+    with rasterio.open(tmp_path / "dem_1m.tif", "w", driver="GTiff", height=n, width=n, count=1, dtype="float32",
+                       crs="EPSG:32618", transform=from_origin(0.0, float(n), 1.0, 1.0), nodata=-9999.0) as dst:
+        dst.write(np.full((n, n), 10.0, np.float32), 1)
+    b = site(tmp_path, [("yes", [[20, 10], [50, 10]])])
+    line, s = LineString([(0, 10), (70, 10)]), np.arange(0.0, 71.0, 2.0)
+    kept, _ = b.lift(line, s, np.where((s >= 20) & (s <= 50), 19.0, 10.0))
+    assert np.median(kept[(s >= 20) & (s <= 50)]) == pytest.approx(19.0, abs=0.2)
+    lowered, _ = b.lift(line, s, np.where((s >= 20) & (s <= 50), 40.0, 10.0))
+    assert np.median(lowered[(s >= 20) & (s <= 50)]) == pytest.approx(15.5, abs=0.2)
+
+
 def test_its_own_deck_does_not_cross_over_it():
     mine = [{"kind": "bridge", "s_start": 100.0, "s_end": 300.0, "deck_z_max": 30.0}]
     old = [{"kind": "gantry", "s_start": 150.0, "s_end": 150.0, "deck_z_min": 29.0}, {"kind": "overpass", "s_start": 200.0, "s_end": 210.0, "deck_z_min": 36.0}, {"kind": "overpass", "s_start": 400.0, "s_end": 410.0, "deck_z_min": 29.0}]

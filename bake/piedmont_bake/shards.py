@@ -631,7 +631,7 @@ def merge_geology(parts: list[Path], dest: Path) -> None:
     (dest / "geology.json").write_text(json.dumps({"units": list(units.values()), "named_formations": named, **kept}, indent=1))
 
 
-def _combine(arrays: list, fill: bool = True, prefer: list | None = None):
+def _combine(arrays: list, fill: bool = True, prefer: list | None = None, s: list | None = None):
     """Elementwise merge of the shards' along-track arrays: a station's OWNER first (`prefer[i]` is
     shard i's ownership mask, or None), then "first finite value wins" for whatever is left."""
     import numpy as np
@@ -652,7 +652,7 @@ def _combine(arrays: list, fill: bool = True, prefer: list | None = None):
     if fill:
         from .network_tiles import _fill_along
 
-        return _fill_along(out.tolist())
+        return _fill_along(out.tolist(), s)
     return [None if not np.isfinite(v) else round(float(v), 2) for v in out]
 
 
@@ -727,13 +727,13 @@ def stitch_profile(parts: list[Path], dest: Path) -> bool:
     out = {
         "step_m": base["step_m"],
         "s": base["s"],
-        "road_z": _combine([p.get("road_z") or [] for p in profiles], prefer=prefer),
+        "road_z": _combine([p.get("road_z") or [] for p in profiles], prefer=prefer, s=base["s"]),
     }
     if any("ground_z" in p for p in profiles):
-        out["ground_z"] = _combine([p.get("ground_z") or [] for p in profiles], prefer=prefer)
+        out["ground_z"] = _combine([p.get("ground_z") or [] for p in profiles], prefer=prefer, s=base["s"])
     for group in ("ground_rel", "canopy"):
         keys = sorted({k for p in profiles for k in (p.get(group) or {})})
-        merged = {k: _combine([(p.get(group) or {}).get(k) or [] for p in profiles], prefer=prefer) for k in keys}
+        merged = {k: _combine([(p.get(group) or {}).get(k) or [] for p in profiles], prefer=prefer, s=base["s"]) for k in keys}
         if merged:
             out[group] = merged
     step = float(base["step_m"])

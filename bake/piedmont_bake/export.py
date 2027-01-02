@@ -382,6 +382,97 @@ class AlongTrack:
 BURIED_LO, BURIED_HI = 0.3, 1.0
 
 
+#: a profile this flat, this long, while the earth under it moves, is a held hole and not a road
+HELD_FLAT_M = 0.15
+HELD_RUN_M = 200.0
+HELD_EARTH_M = 3.0
+
+
+_TILE_EARTH: dict = {}
+
+
+def sample_earth(dem_path: Path, pts):
+    """Bare-earth height at each UTM point: this DEM while it can be read, else the finished map's tiles.
+
+    A pruned map keeps `dem_1m.tif` as a VRT of shards that are gone. Opening it succeeds and the first sample fails,
+    so a missing source is treated as no DEM.
+    """
+    pts = np.asarray(pts, dtype=float).reshape(-1, 2)
+    out = np.full(len(pts), np.nan)
+    if len(pts) == 0:
+        return out
+    dem_path = Path(dem_path)
+    if dem_path.exists():
+        import rasterio
+
+        try:
+            with rasterio.open(dem_path) as src:
+                if not any(q.endswith((".tif", ".tiff")) and not Path(q).exists() for q in src.files[1:]):
+                    z = np.array([v[0] for v in src.sample([(float(x), float(y)) for x, y in pts])], dtype=float)
+                    z[z < -9000] = np.nan
+                    return z
+        except Exception:
+            pass
+    try:
+        from .bridgedoc import TileEarth
+
+        key = str(dem_path.parent)
+        earth = _TILE_EARTH.get(key)
+        if earth is None:
+            earth = TileEarth(dem_path.parent)
+            _TILE_EARTH.clear()
+            _TILE_EARTH[key] = earth
+        z = earth.sample(pts)[:, 0]
+        z[z < -9000] = np.nan
+        return z
+    except Exception:
+        return out
+
+
+def follow_earth_where_held(zs, pts, s, dem_path: Path, spans=()):
+    """Put a long held-flat profile back on the earth, except where the map says the road is a bridge.
+
+    `_fill_along` used to hold the first height that the DEM answered across every missing station
+    before it. The road then ran flat for kilometres while the earth fell away, and the grade marked
+    the gap as a deck. A real embankment is not flat for that long while the earth under its own
+    centreline moves, and a mapped bridge is left alone.
+    """
+    zs = np.asarray(zs, dtype=float).copy()
+    s = np.asarray(s, dtype=float)
+    if len(zs) == 0:
+        return zs
+    dem = sample_earth(dem_path, pts)
+    if not np.isfinite(dem).any():
+        return zs
+    on_bridge = np.zeros(len(zs), dtype=bool)
+    for a, b in spans:
+        on_bridge |= (s >= a) & (s <= b)
+    i = 0
+    while i < len(zs):
+        if not np.isfinite(zs[i]):
+            i += 1
+            continue
+        j = i + 1
+        while j < len(zs) and np.isfinite(zs[j]) and abs(zs[j] - zs[i]) <= HELD_FLAT_M:
+            j += 1
+        if s[j - 1] - s[i] >= HELD_RUN_M:
+            earth = dem[i:j]
+            held = zs[i:j]
+            ok = np.isfinite(earth) & ~on_bridge[i:j]
+            if ok.sum() >= 2 and float(np.nanmax(earth) - np.nanmin(earth)) >= HELD_EARTH_M and float(np.nanmedian(np.abs(held[ok] - earth[ok]))) >= HELD_EARTH_M:
+                zs[i:j] = np.where(ok, earth, held)
+        i = j
+    # a station the DEM never answered is still not a height: take the earth here, and only then the neighbours
+    missing = ~np.isfinite(zs)
+    if missing.any():
+        zs[missing] = np.where(np.isfinite(dem[missing]), dem[missing], np.nan)
+        missing = ~np.isfinite(zs)
+        good = np.isfinite(zs)
+        if missing.any() and good.any():
+            zs[missing] = np.interp(np.flatnonzero(missing), np.flatnonzero(good), zs[good])
+    return zs
+
+
 def lift_to_dem(zs, pts, dem_path: Path):
     """
     A road's grade, raised to the site's DEM where it runs UNDER it.
@@ -392,13 +483,11 @@ def lift_to_dem(zs, pts, dem_path: Path):
     bridge, a culvert the DEM fell into — and is left alone. Below it never is: the DEM is the bare
     earth and a road's own cut is in it. `pts` are UTM, one per `zs`.
     """
-    if not Path(dem_path).exists() or len(zs) == 0:
+    if len(zs) == 0:
         return zs
-    import rasterio
-
-    with rasterio.open(dem_path) as src:
-        dem = np.array([v[0] for v in src.sample([(float(x), float(y)) for x, y in pts])], dtype=float)
-    dem[dem < -9000] = np.nan
+    dem = sample_earth(dem_path, pts)
+    if not np.isfinite(dem).any():
+        return zs
     gap = np.where(np.isfinite(dem), dem - zs, 0.0)
     t = np.clip((gap - BURIED_LO) / (BURIED_HI - BURIED_LO), 0.0, 1.0)
     return zs + np.where(gap > 0, gap, 0.0) * t * t * (3 - 2 * t)
@@ -2249,8 +2338,11 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         from .bridges import of_site
 
         # the survey's decks are in the profile already; the ones only the map knows are put up here
-        on_deck, _ = of_site(site_dir, frame).lift(line, prof["s"], np.array([np.nan if v is None else v for v in prof["road_z"]], dtype=float))
-        zs = np.interp(track.to_raw(s_dense), np.array(prof["s"]), on_deck)
+        raw_z = np.array([np.nan if v is None else v for v in prof["road_z"]], dtype=float)
+        raw_z = follow_earth_where_held(raw_z, np.array([line.interpolate(float(v)).coords[0] for v in prof["s"]]), prof["s"], site_dir / "dem_1m.tif", of_site(site_dir, frame).spans(line))
+        on_deck, _ = of_site(site_dir, frame).lift(line, prof["s"], raw_z)
+        good = np.isfinite(on_deck)
+        zs = np.interp(track.to_raw(s_dense), np.array(prof["s"])[good], on_deck[good]) if good.any() else np.zeros(len(s_dense))
         zs = lift_to_dem(zs, pts, site_dir / "dem_1m.tif")
     else:
         # No lidar here (the 2008 Oregon delivery has no CRS, the California coast has no EPT):

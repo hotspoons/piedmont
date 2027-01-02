@@ -187,7 +187,11 @@ class SampleOutsideRasterTest(unittest.TestCase):
 
     def test_the_filled_run_bridges_the_gap_without_the_edge(self):
         raw = nt.profile_tiled(self.line, self.dir, None, fill=True)
-        self.assertTrue(all(abs(z - 5.0) < 1e-6 for z in raw["road_z"]))  # never 999
+        inside, outside = self._split(raw)
+        self.assertTrue(inside and all(z is not None and abs(z - 5.0) < 1e-6 for z in inside))
+        # 200 m past the raster is not the raster's edge: holding 5 m there is the beltway's flat bridge
+        self.assertTrue(outside and all(z is None or abs(z - 999.0) > 1.0 for z in outside))
+        self.assertTrue(any(z is None for z in outside))
 
 
 class NoDataShardTest(unittest.TestCase):
@@ -325,6 +329,47 @@ class AnOverpassOverADtmHoleTest(unittest.TestCase):
         self.assertLessEqual(best["s_start"], 96.0)  # covers the hole on both sides
         self.assertGreaterEqual(best["s_end"], 108.0)
         self.assertEqual(best["kind"], "overpass")  # OSM says a way crosses over here
+
+
+class HeldEndTest(unittest.TestCase):
+    """A missing start must not keep the first height the raster answered, kilometres later."""
+
+    def test_a_long_leading_hole_stays_empty(self):
+        s = [float(i) * 2.0 for i in range(200)]  # 400 m
+        z = [None] * 150 + [40.0] * 50
+        got = nt._fill_along(z, s)
+        self.assertTrue(all(v is None for v in got[:150]))
+        self.assertTrue(all(v == 40.0 for v in got[150:]))
+
+    def test_a_short_end_keeps_the_edge(self):
+        s = [0.0, 2.0, 4.0, 6.0]
+        got = nt._fill_along([None, 12.0, 12.5, None], s)
+        self.assertEqual(got, [12.0, 12.0, 12.5, 12.5])
+
+    def test_a_held_flat_run_goes_back_on_the_earth(self):
+        import rasterio
+        from rasterio.transform import from_origin
+        from piedmont_bake.export import follow_earth_where_held
+
+        tmp = tempfile.TemporaryDirectory()
+        path = Path(tmp.name) / "dem.tif"
+        n = 280
+        earth = np.linspace(10.0, 40.0, n, dtype=np.float32)
+        grid = np.repeat(earth[None, :], n, axis=0)
+        with rasterio.open(path, "w", driver="GTiff", height=n, width=n, count=1, dtype="float32",
+                           crs="EPSG:32618", transform=from_origin(OX, OY + n, 1.0, 1.0), nodata=-9999.0) as dst:
+            dst.write(grid, 1)
+        # a road running east for 250 m, earth climbing, profile held at 40 for the whole length
+        pts = np.array([[OX + 10.0 + i, OY + 10.0] for i in range(250)])
+        s = np.arange(len(pts), dtype=float)
+        held = np.full(len(pts), 40.0)
+        got = follow_earth_where_held(held, pts, s, path)
+        self.assertGreater(float(np.nanmax(got) - np.nanmin(got)), 10.0)
+        self.assertLess(float(np.nanmedian(np.abs(got - earth[10:260]))), 1.5)
+        # a mapped bridge on the same held run stays where it was
+        kept = follow_earth_where_held(held, pts, s, path, spans=[(0.0, float(s[-1]))])
+        self.assertTrue(np.allclose(kept, held))
+        tmp.cleanup()
 
 
 if __name__ == "__main__":

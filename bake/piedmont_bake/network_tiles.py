@@ -939,7 +939,11 @@ def mask_shapes(site_dir: Path, derived: dict) -> list:
     return shapes
 
 
-def _fill_along(values: list[float]) -> list[float]:
+#: a hole this short at the end of a line is the raster's own edge, and the last height may stand
+HOLD_M = 40.0
+
+
+def _fill_along(values: list[float], s: list[float] | None = None) -> list[float]:
     """Interpolate non-finite entries along an along-track array (a road's grade is continuous).
 
     THE BUG THIS FIXES (2026-09-21): the single-image path hands lidar.profile a gap-filled DTM
@@ -948,7 +952,13 @@ def _fill_along(values: list[float]) -> list[float]:
     the flight) came back NaN, that NaN went into road_z, into the manifest's branch coords, and
     `json.dump` wrote a literal `NaN` that `JSON.parse` refuses: the whole Crofton site failed to
     load in the browser. Interpolating is also the physically right answer, and matches what the
-    single-image path already does to the raster."""
+    single-image path already does to the raster.
+
+    A hole BETWEEN two samples is bridged. A hole at either end is not: `np.interp` holds the first
+    or last height, and on the beltway that held Persimmon Tree Road at 83.78 m for 2.4 km and
+    University Boulevard East for 2.6 km, while the earth under them fell away. Those streets were
+    then drawn as bridges. An end hole longer than `HOLD_M` stays NaN, for the DEM under that
+    station to answer; a shorter one is the raster edge and may keep the last height."""
     a = np.asarray(values, dtype=float)
     bad = ~np.isfinite(a)
     if not bad.any():
@@ -956,18 +966,29 @@ def _fill_along(values: list[float]) -> list[float]:
     if bad.all():
         return [0.0] * len(values)
     idx = np.flatnonzero(~bad)
-    a[bad] = np.interp(np.flatnonzero(bad), idx, a[idx])
-    return [round(float(v), 2) for v in a]
+    along = np.asarray(s, dtype=float) if s is not None and len(s) == len(a) else np.arange(len(a), dtype=float) * 2.0
+    # interior holes only: both neighbours exist
+    inside = bad.copy()
+    inside[: idx[0]] = False
+    inside[idx[-1] + 1 :] = False
+    if inside.any():
+        a[inside] = np.interp(np.flatnonzero(inside), idx, a[idx])
+    # a short end is the edge of the raster; a long one is missing earth, and holding it draws a bridge
+    if idx[0] > 0 and along[idx[0]] - along[0] <= HOLD_M:
+        a[: idx[0]] = a[idx[0]]
+    if idx[-1] < len(a) - 1 and along[-1] - along[idx[-1]] <= HOLD_M:
+        a[idx[-1] + 1 :] = a[idx[-1]]
+    return [None if not np.isfinite(v) else round(float(v), 2) for v in a]
 
 
 def _fill_profile(prof: dict) -> dict:
     """Every along-track array in a profile, gap-filled. Structures carry no raster samples."""
     for key in ("road_z", "ground_z"):
         if key in prof:
-            prof[key] = _fill_along(prof[key])
+            prof[key] = _fill_along(prof[key], prof.get("s"))
     for group in ("ground_rel", "canopy"):
         if group in prof:
-            prof[group] = {k: _fill_along(v) for k, v in prof[group].items()}
+            prof[group] = {k: _fill_along(v, prof.get("s")) for k, v in prof[group].items()}
     return prof
 
 

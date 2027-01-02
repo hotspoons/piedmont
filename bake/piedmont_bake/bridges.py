@@ -16,7 +16,6 @@ It works on what a finished bake keeps, so an export is enough to put it right: 
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import numpy as np
@@ -63,8 +62,10 @@ def decks(site_dir: Path, frame) -> list:
     """The ground every mapped bridge covers, whoever crosses it: nothing grows there, however high the survey found it to be."""
     from shapely.geometry import LineString, Polygon
 
+    from .osmjson import iter_features
+
     out, p = [], Path(site_dir) / "osm.geojson"
-    for f in json.loads(p.read_text())["features"] if p.exists() else []:
+    for f in iter_features(p) if p.exists() else []:
         t, g = f["properties"], f["geometry"]
         area = t.get("man_made") == "bridge"
         if not area and not (t.get("bridge") and t["bridge"] not in NOT_A_DECK and (t.get("highway") or t.get("railway"))):
@@ -156,8 +157,10 @@ class Bridges:
         from shapely.geometry import LineString
 
         self.dir, self.ways = Path(site_dir), []
+        from .osmjson import iter_features
+
         p = self.dir / "osm.geojson"
-        for f in json.loads(p.read_text())["features"] if p.exists() else []:
+        for f in iter_features(p) if p.exists() else []:
             t, g = f["properties"], f["geometry"]
             if t.get("highway") and t.get("bridge") and t["bridge"] not in NOT_A_DECK and g["type"] == "LineString" and len(g["coordinates"]) > 1:
                 x, y = frame.from_wgs(*np.asarray(g["coordinates"], float)[:, :2].T)
@@ -209,14 +212,10 @@ class Bridges:
 
     def earth(self, xy, else_z):
         """The bare earth under each point."""
-        import rasterio
+        from .export import sample_earth
 
-        p = self.dir / "dem_1m.tif"
-        if not p.exists():
-            return else_z
-        with rasterio.open(p) as src:
-            z = np.fromiter((v[0] for v in src.sample(xy)), float, len(xy))
-        return np.where(z < -9000, else_z, z)
+        z = sample_earth(self.dir / "dem_1m.tif", xy)
+        return np.where(np.isfinite(z), z, else_z)
 
     def grounded_ends(self, line, s, z):
         """((x, y), height) of each end of a road that is not on a bridge: what a road that ends ON one, there, can go by."""
@@ -258,7 +257,22 @@ class Bridges:
                 before = ([s[0] - 1.0], [ends[0]])
             if not tail.any() and ends[1] is not None and b > line.length - 5:
                 after = ([s[-1] + 1.0], [ends[1]])
-            deck = deck_heights(s[on], before, after, self.surface(xy, np.column_stack([-d[:, 1], d[:, 0]])))
+            reading = self.surface(xy, np.column_stack([-d[:, 1], d[:, 0]]))
+            if not np.isfinite(reading).any():
+                # No surface left to measure: a pruned map has thrown the lidar away. The ends are on the
+                # ground again, so a straight deck between them would lie on the road or the water under it.
+                # A short span that already stands a deck's height keeps that height; one held tens of metres
+                # up by the old fill is put at a road's clearance instead.
+                earth = self.earth(xy, z[on])
+                stand = float(np.nanmedian(z[on] - earth))
+                if stand > 12.0:
+                    deck = earth + 5.5
+                elif stand >= 3.0:
+                    deck = z[on].copy()
+                else:
+                    deck = deck_heights(s[on], before, after, reading)
+            else:
+                deck = deck_heights(s[on], before, after, reading)
             if deck is None:
                 continue
             if not np.max(np.abs(deck - z[on])) <= SAME_M:

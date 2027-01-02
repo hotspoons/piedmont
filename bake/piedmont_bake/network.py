@@ -1483,7 +1483,10 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
         pts = np.array([ln2.interpolate(v).coords[0] for v in s_d])
         prof, decks = b.get("profile"), []
         if prof and prof.get("s"):
-            pz, decks = spans.lift(ln, prof["s"], np.array([np.nan if v is None else v for v in prof["road_z"]], dtype=float),
+            from .export import follow_earth_where_held
+
+            raw_z = follow_earth_where_held(np.array([np.nan if v is None else v for v in prof["road_z"]], dtype=float), np.array([ln.interpolate(float(v)).coords[0] for v in prof["s"]]), prof["s"], site_dir / "dem_1m.tif", spans.spans(ln))
+            pz, decks = spans.lift(ln, prof["s"], raw_z,
                                    [float(np.median(g)) if (g := ground_at.get((round(c[0], 1), round(c[1], 1)))) else None for c in (ln.coords[0], ln.coords[-1])])
             good = np.isfinite(pz)
             zs = np.interp(track.to_raw(s_d), np.asarray(prof["s"], dtype=float)[good], pz[good]) if good.any() else np.zeros(len(s_d))
