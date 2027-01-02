@@ -112,6 +112,30 @@ def _drivable(s, z):
     return keep
 
 
+#: a deck with nothing measured stands this far over the ground it crosses
+CLEAR_M = 5.5
+
+
+def deck_over(s, before, after, earth, reading):
+    """
+    A deck where the survey has no surface left. It runs from one end to the other, and it is raised only as far as
+    the ground in the middle of the span needs. Setting every station to the earth under it plus a clearance follows
+    a creek down, and Pennsylvania Avenue's bridge over Rock Creek was laid on the parkway that way.
+    """
+    earth = np.asarray(earth, float)
+    line = deck_heights(s, before, after, reading)
+    if line is None:
+        if not np.isfinite(earth).any():
+            return None
+        line = np.where(np.isfinite(earth), earth + CLEAR_M, np.nan)
+    n = len(earth)
+    mid = earth[n // 4 : max(n // 4 + 1, (3 * n) // 4)] if n else earth
+    if np.isfinite(mid).any() and np.isfinite(line).any():
+        need = float(np.nanmax(mid)) + CLEAR_M
+        line = np.where(np.isfinite(line) & (line < need), need, line)
+    return line
+
+
 def deck_heights(s, before, after, reading):
     """
     The deck's height at each of `s` (metres along the road, even steps), or None when nothing is known.
@@ -156,20 +180,26 @@ class Bridges:
         from shapely import STRtree
         from shapely.geometry import LineString
 
-        self.dir, self.ways, self.layers = Path(site_dir), [], []
+        self.dir, self.ways, self.layers, self.tubes = Path(site_dir), [], [], []
         from .osmjson import iter_features
 
         p = self.dir / "osm.geojson"
         for f in iter_features(p) if p.exists() else []:
             t, g = f["properties"], f["geometry"]
-            if t.get("highway") and t.get("bridge") and t["bridge"] not in NOT_A_DECK and g["type"] == "LineString" and len(g["coordinates"]) > 1:
+            if not (t.get("highway") and g["type"] == "LineString" and len(g["coordinates"]) > 1):
+                continue
+            if t.get("bridge") and t["bridge"] not in NOT_A_DECK:
                 x, y = frame.from_wgs(*np.asarray(g["coordinates"], float)[:, :2].T)
                 self.ways.append(LineString(np.column_stack([x, y])))
                 try:
                     self.layers.append(int(float(t.get("layer") or 0)))
                 except (TypeError, ValueError):
                     self.layers.append(0)
+            if t.get("tunnel") not in (None, "no", "culvert", "building_passage"):
+                x, y = frame.from_wgs(*np.asarray(g["coordinates"], float)[:, :2].T)
+                self.tubes.append(LineString(np.column_stack([x, y])))
         self.tree = STRtree(self.ways)
+        self.tube_tree = STRtree(self.tubes) if self.tubes else None
         self.src = None
         for name in ("lidar/dsm.vrt", "lidar/dsm.tif"):
             if (self.dir / name).exists():
@@ -199,6 +229,32 @@ class Bridges:
             else:
                 merged.append([a, b])
         return [(a, b) for a, b in merged if b - a > 2]
+
+    def tube_spans(self, line) -> list[tuple[float, float]]:
+        """The stretches of a road's line that the map calls a tunnel."""
+        from shapely.geometry import Point
+
+        if self.tube_tree is None:
+            return []
+        out = []
+        for i in self.tube_tree.query(line.buffer(ON_LINE_M), predicate="intersects"):
+            w = self.tubes[i]
+            n = max(2, int(w.length / 5) + 1)
+            pts = [w.interpolate(v) for v in np.linspace(0, w.length, n)]
+            if max(line.distance(p) for p in pts) > ON_LINE_M:
+                continue
+            at = [line.project(p) for p in (Point(w.coords[0]), Point(w.coords[-1]))]
+            if abs(at[1] - at[0]) > 0.8 * w.length:
+                out.append((min(at), max(at)))
+        return out
+
+    def under_earth(self, line, s) -> np.ndarray:
+        """Stations of a tunnel: the bare earth is the ground over the road, and the road stays under it."""
+        s = np.asarray(s, float)
+        on = np.zeros(len(s), bool)
+        for a, b in self.tube_spans(line):
+            on |= (s >= a - 0.5) & (s <= b + 0.5)
+        return on
 
     def layer_of(self, line, a: float, b: float) -> int:
         """The highest OSM layer of a bridge way this span is on. 0 when the map does not say it is above."""
@@ -255,7 +311,7 @@ class Bridges:
         if not spans:
             return z, records
         # some of a road can have no profile, or a flat one, past the edge of what was surveyed with it: it is on the ground there
-        z = lift_to_dem(z, np.array([line.interpolate(v).coords[0][:2] for v in s]), self.dir / "dem_1m.tif")
+        z = lift_to_dem(z, np.array([line.interpolate(v).coords[0][:2] for v in s]), self.dir / "dem_1m.tif", self.under_earth(line, s))
         solid = np.isfinite(z)
         for a, b in spans:
             solid &= (s < a) | (s > b)
@@ -280,14 +336,13 @@ class Bridges:
                 # up by the old fill is put at a road's clearance instead.
                 earth = self.earth(xy, z[on])
                 stand = float(np.nanmedian(z[on] - earth))
-                if stand > 12.0:
-                    deck = earth + 5.5
+                if stand > 12.0 or (stand < 3.0 and self.layer_of(line, a, b) >= 1):
+                    # No surface: a span held tens of metres up, or one put back on the earth, is a deck again.
+                    # The deck runs between its ends and clears the ground in the middle. The earth under a
+                    # bridge over a creek is the creek, and a deck set to that earth at every station dives into it.
+                    deck = deck_over(s[on], before, after, earth, reading)
                 elif stand >= 3.0:
                     deck = z[on].copy()
-                elif self.layer_of(line, a, b) >= 1:
-                    # The map says this span is above something, and the profile was put back on the earth.
-                    # A line between the ends would leave it there, under whatever it crosses.
-                    deck = earth + 5.5
                 else:
                     deck = deck_heights(s[on], before, after, reading)
             else:

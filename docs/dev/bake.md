@@ -147,8 +147,8 @@ on the reference cluster, which is what the default bake resources are sized for
 
 ### DC and Crofton from the repository
 
-`bake/sites.json` has both large maps: `dc-beltway` (everything inside the Capital Beltway) and `crofton-bowie-md` (the map of
-the public page). Nothing else is needed:
+`bake/sites.json` has the large maps: `dc-beltway` (everything inside the Capital Beltway), `crofton-bowie-md` (the map of
+the public page), and `park-city-ut` (Park City and the ridges above it). Nothing else is needed:
 
 ```bash
 just bake-world dc-beltway --plan-only   # a minute: asks for the roads, says how many blocks

@@ -102,6 +102,51 @@ def test_without_a_surface_a_real_deck_stays_and_a_held_fill_does_not(tmp_path):
     assert np.median(above[(s >= 20) & (s <= 50)]) == pytest.approx(15.5, abs=0.2)
 
 
+def test_without_a_surface_a_deck_over_a_creek_does_not_follow_the_creek(tmp_path):
+    """The earth under a bridge is the creek, not the deck. A clearance over that earth at every station
+    laid Pennsylvania Avenue on Rock Creek and Potomac Parkway."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    from shapely.geometry import LineString
+
+    n = 80
+    earth = np.full((n, n), 13.0, np.float32)
+    earth[:, 28:48] = 1.0
+    with rasterio.open(tmp_path / "dem_1m.tif", "w", driver="GTiff", height=n, width=n, count=1, dtype="float32",
+                       crs="EPSG:32618", transform=from_origin(0.0, float(n), 1.0, 1.0), nodata=-9999.0) as dst:
+        dst.write(earth, 1)
+    (tmp_path / "osm.geojson").write_text(json.dumps({"features": [{"properties": {"highway": "primary", "bridge": "yes", "layer": "1"}, "geometry": {"type": "LineString", "coordinates": [[20, 10], [55, 10]]}}]}))
+    line, s = LineString([(0, 10), (70, 10)]), np.arange(0.0, 71.0, 2.0)
+    z = np.where((s < 20) | (s > 55), 13.0, 1.0)
+    up, _ = Bridges(tmp_path, Flat()).lift(line, s, z)
+    deck = up[(s >= 24) & (s <= 50)]
+    assert float(np.min(deck)) > 11.0
+    assert float(np.max(deck) - np.min(deck)) < 1.5
+
+
+def test_a_tunnel_is_not_raised_to_the_earth_over_it(tmp_path):
+    """The bare earth over a tunnel is the street. Raising the road to it lays the tunnel on the street."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    from shapely.geometry import LineString
+
+    from piedmont_bake.export import lift_to_dem
+
+    n = 40
+    with rasterio.open(tmp_path / "dem_1m.tif", "w", driver="GTiff", height=n, width=n, count=1, dtype="float32",
+                       crs="EPSG:32618", transform=from_origin(0.0, float(n), 1.0, 1.0), nodata=-9999.0) as dst:
+        dst.write(np.full((n, n), 20.0, np.float32), 1)
+    (tmp_path / "osm.geojson").write_text(json.dumps({"features": [{"properties": {"highway": "primary", "tunnel": "yes", "layer": "-1"}, "geometry": {"type": "LineString", "coordinates": [[5, 10], [30, 10]]}}]}))
+    line, s = LineString([(0, 10), (35, 10)]), np.arange(0.0, 36.0, 1.0)
+    pts = np.array([line.interpolate(v).coords[0] for v in s])
+    z = np.where((s >= 5) & (s <= 30), 13.0, 20.0)
+    up = lift_to_dem(z, pts, tmp_path / "dem_1m.tif", Bridges(tmp_path, Flat()).under_earth(line, s))
+    assert np.max(np.abs(up[(s >= 8) & (s <= 27)] - 13.0)) < 0.2
+    assert np.max(np.abs(up[s < 3] - 20.0)) < 0.2
+
+
 def test_its_own_deck_does_not_cross_over_it():
     mine = [{"kind": "bridge", "s_start": 100.0, "s_end": 300.0, "deck_z_max": 30.0}]
     old = [{"kind": "gantry", "s_start": 150.0, "s_end": 150.0, "deck_z_min": 29.0}, {"kind": "overpass", "s_start": 200.0, "s_end": 210.0, "deck_z_min": 36.0}, {"kind": "overpass", "s_start": 400.0, "s_end": 410.0, "deck_z_min": 29.0}]

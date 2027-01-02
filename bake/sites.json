@@ -685,5 +685,19 @@
   "heading_deg": null,
   "world": true,
   "note": "The map of the public page. `just bake-world crofton-bowie-md` bakes it block by block. The boundary was drawn again from the finished map of December 2026."
+ },
+ {
+  "slug": "park-city-ut",
+  "name": "Park City",
+  "kind": "network",
+  "primary": "Main Street",
+  "all_streets": true,
+  "lat": 40.628,
+  "lon": -111.525,
+  "radius_m": 9000,
+  "photos": [],
+  "heading_deg": null,
+  "world": true,
+  "note": "Park City and the ridges above it, an 18 km square. `just bake-world park-city-ut` bakes it block by block."
  }
 ]

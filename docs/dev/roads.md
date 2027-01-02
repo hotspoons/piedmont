@@ -169,6 +169,11 @@ checks that. `probes/levels.mjs` asks every reader for the height at one crossin
 The bake says what a bridge stands over. The viewer decides what kind of bridge that makes, and builds it. No map
 has a list of its own.
 
+Where the lidar surface is gone, a deck runs from one end of the span to the other and is raised only as far as the
+ground in the middle needs. The earth under a bridge over a creek is the creek, so a deck set to that earth at every
+station dives into it. A tunnel stays under the earth: the bare ground there is the street over the road, and the
+road is not raised to it.
+
 | File | What it does |
 |---|---|
 | `bake/piedmont_bake/bridgedoc.py` | writes `web/bridges.json`: every bridge of a road, a path, a drive or a railway, with its length, its height, what is under it, its walks and its map tags |

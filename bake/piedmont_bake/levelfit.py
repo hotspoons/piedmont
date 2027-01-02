@@ -285,14 +285,27 @@ def bake(man: dict, site_dir: Path, frame, web: Path) -> None:
 
 def onto_copy(site_dir: Path, to: Path) -> Path:
     """A finished map's manifest with its levels put right, in `to`, with the bridges listed anew: enough to audit it."""
-    from . import bridgedoc, export
+    from . import bridgedoc
     from .network import site_frame
 
     web, to = Path(site_dir) / "web", Path(to)
     to.mkdir(parents=True, exist_ok=True)
     man = json.loads((web / "manifest.json").read_text())
     if not man.get("branches") and (man.get("vt") or {}).get("dir"):
-        man["branches"] = export._load_tiled(web, man["vt"]).get("branches") or []
+        # Only the roads. Every tiled array of a Beltway map is the buildings and the furniture as well, and that does not fit.
+        seen, br = set(), []
+        d = web / man["vt"].get("dir", "vt/0")
+        for c in man["vt"].get("cells") or []:
+            f = d / f"{c['x']}_{c['y']}.json"
+            if not f.exists():
+                continue
+            for b in json.loads(f.read_text()).get("branches") or []:
+                key = b.get("id") or id(b)
+                if key in seen:
+                    continue
+                seen.add(key)
+                br.append(b)
+        man["branches"] = br
     lifts = web / "bridges.json"
     roads = {r.id: r for r in _roads(man, web)}
     for q in json.loads(lifts.read_text())["bridges"] if lifts.exists() else []:

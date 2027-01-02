@@ -473,7 +473,7 @@ def follow_earth_where_held(zs, pts, s, dem_path: Path, spans=()):
     return zs
 
 
-def lift_to_dem(zs, pts, dem_path: Path):
+def lift_to_dem(zs, pts, dem_path: Path, keep=None):
     """
     A road's grade, raised to the site's DEM where it runs UNDER it.
 
@@ -482,6 +482,9 @@ def lift_to_dem(zs, pts, dem_path: Path):
     that used to be there, 6 m under the ground the viewer draws. Above the DEM is meaningful — a
     bridge, a culvert the DEM fell into — and is left alone. Below it never is: the DEM is the bare
     earth and a road's own cut is in it. `pts` are UTM, one per `zs`.
+
+    `keep` marks a tunnel. There the earth is the ground over the road, and raising the road to it
+    lays the tunnel on the street. K Street under Washington Circle came back up that way.
     """
     if len(zs) == 0:
         return zs
@@ -490,7 +493,10 @@ def lift_to_dem(zs, pts, dem_path: Path):
         return zs
     gap = np.where(np.isfinite(dem), dem - zs, 0.0)
     t = np.clip((gap - BURIED_LO) / (BURIED_HI - BURIED_LO), 0.0, 1.0)
-    return zs + np.where(gap > 0, gap, 0.0) * t * t * (3 - 2 * t)
+    up = zs + np.where(gap > 0, gap, 0.0) * t * t * (3 - 2 * t)
+    if keep is not None:
+        up = np.where(np.asarray(keep, bool), zs, up)
+    return up
 
 
 def _service_ways(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
@@ -2339,11 +2345,12 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
 
         # the survey's decks are in the profile already; the ones only the map knows are put up here
         raw_z = np.array([np.nan if v is None else v for v in prof["road_z"]], dtype=float)
-        raw_z = follow_earth_where_held(raw_z, np.array([line.interpolate(float(v)).coords[0] for v in prof["s"]]), prof["s"], site_dir / "dem_1m.tif", of_site(site_dir, frame).spans(line))
-        on_deck, _ = of_site(site_dir, frame).lift(line, prof["s"], raw_z)
+        held = of_site(site_dir, frame)
+        raw_z = follow_earth_where_held(raw_z, np.array([line.interpolate(float(v)).coords[0] for v in prof["s"]]), prof["s"], site_dir / "dem_1m.tif", [*held.spans(line), *held.tube_spans(line)])
+        on_deck, _ = held.lift(line, prof["s"], raw_z)
         good = np.isfinite(on_deck)
         zs = np.interp(track.to_raw(s_dense), np.array(prof["s"])[good], on_deck[good]) if good.any() else np.zeros(len(s_dense))
-        zs = lift_to_dem(zs, pts, site_dir / "dem_1m.tif")
+        zs = lift_to_dem(zs, pts, site_dir / "dem_1m.tif", held.under_earth(smooth_line, s_dense))
     else:
         # No lidar here (the 2008 Oregon delivery has no CRS, the California coast has no EPT):
         # the road's grade is then the bare-earth DEM under the centreline, lightly smoothed. Zero
