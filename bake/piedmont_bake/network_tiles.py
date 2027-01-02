@@ -4,7 +4,10 @@ so an 18 km region never has to exist as one array.
     lidar/tiles/<x>_<y>.{dtm,dsm,chm,deck_z,deck_n,building_n}.tif   1 m, one per tile of the area
     lidar/{dtm,dsm,chm}.vrt                                            gdalbuildvrt over the tiles
     lidar/road_band.laz                                                 the NEAR-ROAD points only
-                                                                       (within BAND_M of any chain)
+                                                                       (within BAND_M of any chain),
+                                                                       grouped by road
+    lidar/road_band.idx.json                                           where each road's points sit
+                                                                       in that file
     lidar/lidar.done.json                                              the point pass finished; a
                                                                        rerun reuses the two above
     naip_1m.tif                                                        1 m, windowed writes, only the
@@ -22,6 +25,8 @@ WHY TILE-WISE POINTS. Bacon Ridge's 2.6 km² road band held 13.6 M points; the C
 (an EPT node group, a TNM LAZ delivery tile) is read, clipped to the area, scattered into the 1 km
 output tiles' min/max/count arrays, and dropped. The only points kept are the ones within BAND_M
 of a road, which is what the profile's structure test needs (decks within 14 m, spans within 10 m).
+Those near-road points are written to disk as each batch arrives and grouped by road afterwards,
+so the profile of one road reads that road's points and the bake never holds the near-road cloud.
 
 WHY A LAZY RASTER. lidar.profile, cuts.measure and friends index `dtm[r, c]` on a numpy array.
 `LazyRaster` opens the VRT and answers the same indexing by reading only the rows/cols asked for,
@@ -64,6 +69,13 @@ CHM_MAX = 80.0
 #: The six rasters written per 1 km tile, and the marker that says the lidar stage finished.
 _TILE_KINDS = ("dtm", "dsm", "chm", "deck_z", "deck_n", "building_n")
 _LIDAR_MARKER = "lidar.done.json"
+NEAR_INDEX = "road_band.idx.json"
+#: Points per chunk when the near-road spill and road_band.laz are read or written.
+NEAR_LAZ_CHUNK = 5_000_000
+#: One near-road point on the spill file, before it is grouped by road.
+NEAR_SPILL_DTYPE = np.dtype([("x", "<f8"), ("y", "<f8"), ("z", "<f8"), ("cls", "u1"), ("rn", "u1"), ("nr", "u1"), ("i", "<u2"), ("road", "<i2")])
+#: Points held while one bucket of the spill is grouped. A bucket this size is a few tens of MB.
+NEAR_BUCKET_POINTS = 2_000_000
 # 2: tiles are named on the grid the caller gives (a shard: the WORLD's), so a version-1 shard
 # directory, named on its own bbox, must not be reused
 # 3: the area read is recorded (`area_sig`): a world reads its whole region, and a stage read over
@@ -214,17 +226,21 @@ def lidar_tiled(frame: Frame, bbox, clip, chains: list[dict], ldir: Path, cache:
         import shapely
 
         shapely.prepare(road_band)
-    near_parts: list[dict] = []
+    spill = ldir / "near.spill"
+    spill.unlink(missing_ok=True)
+    near_n = 0
     counts = np.zeros(32, np.int64)
     total = 0
     demoted = 0
     meta: dict = {}
     # EPT (USGS, then NOAA) when it covers these streets, the TNM tiles otherwise — lidar.point_batches
     batches = lidar.point_batches(frame, bbox, cache, clip, meta, lidar.dem_beside(ldir.parent), road_band=road_band)
+    spill_f = spill.open("wb")
     # a single TNM LAZ tile is 300+ MB and can take minutes, so a per-batch count alone would still
     # go quiet; the heartbeat prints "reading points, Ns in" if no batch lands within the interval
     hb = progress.Progress("lidar", None)
-    while True:
+    try:
+      while True:
         try:
             label, part = next(batches)
         except StopIteration:
@@ -294,11 +310,13 @@ def lidar_tiled(frame: Frame, bbox, clip, chains: list[dict], ldir: Path, cache:
         if foc is not None:
             keep &= foc
         if keep.any():
-            near_parts.append({k2: v[keep] for k2, v in part.items()} | {"road": road[keep].astype(np.int16)})
+            near_n += _spill_near(spill_f, part, keep, road)
         print(f"  lidar   {label}: {len(cls):,} pts in the area, {int(keep.sum()):,} near a road", flush=True)
         hb.tick(note=f"{label}: {total / 1e6:.0f}M pts in the area")
         del part
-    hb.close()
+    finally:
+        spill_f.close()
+        hb.close()
     # the 2 m band was only for picking the near-road points; the tiles below are the peak
     del band
     # write the tiles
@@ -345,42 +363,206 @@ def lidar_tiled(frame: Frame, bbox, clip, chains: list[dict], ldir: Path, cache:
     # bake 495 at 48 GiB (the other half was the concatenate, see the assembly). Drop them first.
     del acc
     _trim()
-    # the near-road cloud
-    #
-    # Assemble ONE copy, freeing each batch as its points are copied out. `np.concatenate` built a
-    # second full cloud while `near_parts` was still alive: 669 M points at 31 B each is ~21 GiB,
-    # so the concat alone needed ~42 GiB with the tile accumulators still resident. Fill a
-    # preallocated block instead and drop each source batch behind it, so the live set stays ~1x.
+    # The near-road points stayed on disk while the tiles were written. Group them by road into
+    # road_band.laz, one bucket at a time, so a Beltway-sized cloud is never resident.
     pts = None
-    if near_parts:
-        keys = list(near_parts[0].keys())
-        npts = sum(len(p["x"]) for p in near_parts)
-        pts = {k: np.empty(npts, dtype=near_parts[0][k].dtype) for k in keys}
-        off = 0
-        pa = progress.Progress("assemble", len(near_parts), unit=" batches")
-        for i, p in enumerate(near_parts):
-            pa.tick()
-            m = len(p["x"])
-            if m:
-                for k in keys:
-                    pts[k][off:off + m] = p[k]
-            off += m
-            near_parts[i] = None
-        pa.close()
-        del near_parts
-        _trim()
-    if pts is not None:
-        _write_near_laz(ldir / "road_band.laz", pts, crs)
+    if near_n:
+        written_n = _group_near_spill(spill, ldir / "road_band.laz", ldir / NEAR_INDEX, crs)
+        if written_n != near_n:
+            raise RuntimeError(f"near-road spill held {near_n:,} points and the grouped cloud holds {written_n:,}")
+        pts = NearCloud(ldir)
+    else:
+        spill.unlink(missing_ok=True)
+        (ldir / "road_band.laz").unlink(missing_ok=True)
+        (ldir / NEAR_INDEX).unlink(missing_ok=True)
     classes = {lidar.CLASS_NAMES.get(i, str(i)): int(c) for i, c in enumerate(counts) if c}
     zf = meta.pop("z_factor", 1.0)
     area = {"area_km2": round(float(clip.area) / 1e6, 2)} | ({"road_band_km2": round(float(road_band.area) / 1e6, 2)} if road_band is not None else {})
-    result = {**meta, **area, "points_in_road_band": int(total), "near_road_points": int(len(pts["x"])) if pts else 0, "classes": classes, "classification": {"tiles_demoted_17_18": demoted, "class17_trusted": demoted == 0}, "z_factor": zf, "tiles": {"size_m": TILE_M, "origin": [x0, y0], "list": written}, "rasters": ["tiles/*.dtm.tif", "tiles/*.dsm.tif", "tiles/*.chm.tif", "dtm.vrt", "dsm.vrt", "chm.vrt"]}
+    result = {**meta, **area, "points_in_road_band": int(total), "near_road_points": int(near_n), "classes": classes, "classification": {"tiles_demoted_17_18": demoted, "class17_trusted": demoted == 0}, "z_factor": zf, "tiles": {"size_m": TILE_M, "origin": [x0, y0], "list": written}, "rasters": ["tiles/*.dtm.tif", "tiles/*.dsm.tif", "tiles/*.chm.tif", "dtm.vrt", "dsm.vrt", "chm.vrt"]}
     _mark_lidar_done(frame, bbox, chains, ldir, result, written, pts, clip)
     return {**result, "pts": pts}
 
 
-#: Points per chunk when road_band.laz is written.
-NEAR_LAZ_CHUNK = 5_000_000
+def _empty_near() -> dict:
+    return {"x": np.zeros(0), "y": np.zeros(0), "z": np.zeros(0), "cls": np.zeros(0, np.uint8), "rn": np.zeros(0, np.uint8), "nr": np.zeros(0, np.uint8), "i": np.zeros(0, np.uint16)}
+
+
+def _spill_near(spill_f, part: dict, keep: np.ndarray, road: np.ndarray) -> int:
+    """Append the kept points of one batch to the spill. Returns how many were written."""
+    n = int(keep.sum())
+    rec = np.empty(n, dtype=NEAR_SPILL_DTYPE)
+    rec["x"] = part["x"][keep]
+    rec["y"] = part["y"][keep]
+    rec["z"] = part["z"][keep]
+    rec["cls"] = part["cls"][keep]
+    rec["rn"] = part["rn"][keep]
+    rec["nr"] = part["nr"][keep]
+    rec["i"] = part["i"][keep]
+    rec["road"] = road[keep].astype(np.int16)
+    rec.tofile(spill_f)
+    return n
+
+
+def _read_spill(path: Path, count: int = NEAR_LAZ_CHUNK):
+    with path.open("rb") as f:
+        while True:
+            rec = np.fromfile(f, dtype=NEAR_SPILL_DTYPE, count=count)
+            if len(rec) == 0:
+                return
+            yield rec
+
+
+class NearCloud:
+    """The near-road points on disk, grouped by road.
+
+    `points_for(road)` reads that road's slice of `road_band.laz`. The profile of one road never
+    needs any other road's points, and a resumed bake does not load the cloud to find that out.
+    """
+
+    def __init__(self, ldir: Path):
+        self.ldir = Path(ldir)
+        self.laz = self.ldir / "road_band.laz"
+        self.index = json.loads((self.ldir / NEAR_INDEX).read_text())
+
+    def __len__(self) -> int:
+        return int(self.index["points"])
+
+    def points_for(self, road_index: int) -> dict:
+        span = self.index["roads"].get(str(int(road_index)))
+        if not span or int(span[1]) == 0:
+            return _empty_near()
+        import laspy
+
+        start, count = int(span[0]), int(span[1])
+        with laspy.open(self.laz) as r:
+            r.seek(start)
+            rec = r.read_points(count)
+        return {
+            "x": np.asarray(rec.x), "y": np.asarray(rec.y), "z": np.asarray(rec.z),
+            "cls": np.asarray(rec.classification).astype(np.uint8),
+            "rn": np.asarray(rec.return_number).astype(np.uint8),
+            "nr": np.asarray(rec.number_of_returns).astype(np.uint8),
+            "i": np.asarray(rec.intensity).astype(np.uint16),
+        }
+
+
+def _group_near_spill(spill: Path, laz: Path, index_path: Path, crs: str) -> int:
+    """Group the spill by road and write `road_band.laz` plus the index. Returns the point count.
+
+    The spill is read in chunks into bucket files, and each bucket is sorted on its own, so the
+    live set is one bucket rather than the whole near-road cloud. Within a road the points stay
+    in the order the batches produced them.
+    """
+    import laspy
+    import pyproj
+
+    item = NEAR_SPILL_DTYPE.itemsize
+    n = spill.stat().st_size // item if spill.exists() else 0
+    if n == 0:
+        spill.unlink(missing_ok=True)
+        return 0
+    nb = max(1, math.ceil(n / NEAR_BUCKET_POINTS))
+    buckets = [spill.with_name(f"{spill.name}.{i}") for i in range(nb)]
+    for b in buckets:
+        b.unlink(missing_ok=True)
+    xmin = ymin = math.inf
+    handles = [b.open("wb") for b in buckets]
+    try:
+        for rec in _read_spill(spill):
+            xmin = min(xmin, float(rec["x"].min()))
+            ymin = min(ymin, float(rec["y"].min()))
+            which = np.mod(rec["road"].astype(np.int64), nb)
+            for i in range(nb):
+                part = rec[which == i]
+                if len(part):
+                    part.tofile(handles[i])
+    finally:
+        for h in handles:
+            h.close()
+    hdr = laspy.LasHeader(point_format=6, version="1.4")
+    hdr.offsets = [float(np.floor(xmin)), float(np.floor(ymin)), 0.0]
+    hdr.scales = [0.01, 0.01, 0.01]
+    hdr.add_crs(pyproj.CRS.from_user_input(crs))
+    tmp = laz.with_name(laz.stem + ".part.laz")
+    roads: dict[str, list[int]] = {}
+    written = 0
+    try:
+        with laspy.open(tmp, mode="w", header=hdr, do_compress=True) as w:
+            for b in buckets:
+                if not b.exists() or b.stat().st_size == 0:
+                    continue
+                rec = np.fromfile(b, dtype=NEAR_SPILL_DTYPE)
+                order = np.argsort(rec["road"], kind="stable")
+                rec = rec[order]
+                roads_here = rec["road"]
+                change = np.flatnonzero(roads_here[1:] != roads_here[:-1]) + 1
+                starts = np.concatenate(([0], change))
+                ends = np.concatenate((change, [len(rec)]))
+                for a, z in zip(starts, ends):
+                    rid = str(int(roads_here[a]))
+                    if rid in roads:
+                        raise RuntimeError(f"road {rid} landed in more than one near-road bucket")
+                    roads[rid] = [written, int(z - a)]
+                    for i in range(int(a), int(z), NEAR_LAZ_CHUNK):
+                        j = min(int(z), i + NEAR_LAZ_CHUNK)
+                        sl = rec[i:j]
+                        out = laspy.ScaleAwarePointRecord.zeros(len(sl), header=w.header)
+                        out.x, out.y, out.z = sl["x"], sl["y"], sl["z"]
+                        out.classification = sl["cls"]
+                        out.return_number, out.number_of_returns, out.intensity = sl["rn"], sl["nr"], sl["i"]
+                        w.write_points(out)
+                    written += int(z - a)
+                del rec
+        tmp.replace(laz)
+    finally:
+        tmp.unlink(missing_ok=True)
+        for b in buckets:
+            b.unlink(missing_ok=True)
+        spill.unlink(missing_ok=True)
+    index_path.write_text(json.dumps({"points": written, "roads": roads}, separators=(",", ":")))
+    return written
+
+
+def _index_existing_laz(bbox, chains: list[dict], ldir: Path, crs: str) -> NearCloud | None:
+    """Build the road index for a finished cloud written before the index existed.
+
+    The old file is in batch order, not road order. Each point's road is the same 2 m band the
+    bake used, streamed in chunks, then grouped exactly as a fresh pass groups its spill.
+    """
+    import laspy
+
+    laz = ldir / "road_band.laz"
+    spill = ldir / "near.spill"
+    spill.unlink(missing_ok=True)
+    bw = int(np.ceil((bbox[2] - bbox[0]) / 2.0))
+    bh = int(np.ceil((bbox[3] - bbox[1]) / 2.0))
+    btr = from_origin(bbox[0], bbox[3], 2.0, 2.0)
+    band = rasterize([(c["line"].buffer(BAND_M), i + 1) for i, c in enumerate(chains)], out_shape=(bh, bw), transform=btr, fill=0, dtype=np.int32)
+    n = 0
+    with spill.open("wb") as sf, laspy.open(laz) as r:
+        for rec in r.chunk_iterator(NEAR_LAZ_CHUNK):
+            x = np.asarray(rec.x)
+            y = np.asarray(rec.y)
+            br = np.clip(((bbox[3] - y) / 2.0).astype(np.int64), 0, bh - 1)
+            bc = np.clip(((x - bbox[0]) / 2.0).astype(np.int64), 0, bw - 1)
+            road = band[br, bc]
+            keep = road > 0
+            if not keep.any():
+                continue
+            part = {
+                "x": x[keep], "y": y[keep], "z": np.asarray(rec.z)[keep],
+                "cls": np.asarray(rec.classification).astype(np.uint8)[keep],
+                "rn": np.asarray(rec.return_number).astype(np.uint8)[keep],
+                "nr": np.asarray(rec.number_of_returns).astype(np.uint8)[keep],
+                "i": np.asarray(rec.intensity).astype(np.uint16)[keep],
+            }
+            n += _spill_near(sf, part, np.ones(int(keep.sum()), bool), road[keep])
+    del band
+    if n == 0:
+        spill.unlink(missing_ok=True)
+        return None
+    _group_near_spill(spill, laz, ldir / NEAR_INDEX, crs)
+    return NearCloud(ldir)
 
 
 def _write_near_laz(path: Path, pts: dict, crs: str, chunk: int = NEAR_LAZ_CHUNK) -> None:
@@ -466,7 +648,7 @@ def _mark_lidar_done(frame: Frame, bbox, chains: list[dict], ldir: Path, result:
         "chains_sig": _chains_signature(chains),
         "area_sig": _area_signature(area),
         "near_road_points": int(result["near_road_points"]),
-        "laz_bytes": int(laz.stat().st_size) if pts is not None and laz.exists() else 0,
+        "laz_bytes": int(laz.stat().st_size) if int(result["near_road_points"]) and laz.exists() else 0,
         "meta": result,
     }
     tmp = ldir / f"{_LIDAR_MARKER}.part"
@@ -530,43 +712,31 @@ def _resume_lidar(frame: Frame, bbox, chains: list[dict], ldir: Path, area=None)
         if near and (not laz.exists() or laz.stat().st_size == 0):
             print("  lidar   completion marker present but road_band.laz is missing; redoing the point pass", flush=True)
             return None
-        pts = _near_points_from_laz(bbox, chains, laz) if near else None
-        if pts is not None and len(pts["x"]) != near:
-            print(f"  lidar   completion marker says {near:,} near-road points but road_band.laz holds {len(pts['x']):,}; redoing the point pass", flush=True)
-            return None
+        pts = None
+        if near:
+            import laspy
+
+            with laspy.open(laz) as r:
+                held = int(r.header.point_count)
+            if held != near:
+                print(f"  lidar   completion marker says {near:,} near-road points but road_band.laz holds {held:,}; redoing the point pass", flush=True)
+                return None
+            if not (ldir / NEAR_INDEX).exists():
+                pts = _index_existing_laz(bbox, chains, ldir, frame.crs)
+                if pts is None or len(pts) != near:
+                    print("  lidar   could not index the finished near-road cloud; redoing the point pass", flush=True)
+                    return None
+            else:
+                pts = NearCloud(ldir)
+                if len(pts) != near:
+                    print(f"  lidar   road index says {len(pts):,} points and the marker says {near:,}; redoing the point pass", flush=True)
+                    return None
     except Exception as exc:
         # Any doubt at all means rebuild. Reuse that is wrong is worse than a slow bake.
         print(f"  lidar   could not reuse the finished stage ({exc}); redoing the point pass", flush=True)
         return None
     print(f"  lidar   point pass already done: reusing {near:,} near-road points over {len(tiles)} km tiles from disk", flush=True)
     return {**(saved.get("meta") or {}), "pts": pts}
-
-
-def _near_points_from_laz(bbox, chains: list[dict], laz: Path) -> dict:
-    """Rebuild the near-road point dict from `road_band.laz`, road index and all.
-
-    The road index is not stored in the LAZ; it is recomputed here exactly as `lidar_tiled` made it
-    for the bake and as `reprofile` makes it for a rule change — the same 2 m band, the same chain
-    order, the same clipping — so `profile_tiled` sees the points it would have.
-    """
-    import laspy
-
-    las = laspy.read(laz)
-    pts = {
-        "x": np.asarray(las.x), "y": np.asarray(las.y), "z": np.asarray(las.z),
-        "cls": np.asarray(las.classification).astype(np.uint8),
-        "rn": np.asarray(las.return_number).astype(np.uint8),
-        "nr": np.asarray(las.number_of_returns).astype(np.uint8),
-        "i": np.asarray(las.intensity).astype(np.uint16),
-    }
-    bw = int(np.ceil((bbox[2] - bbox[0]) / 2.0))
-    bh = int(np.ceil((bbox[3] - bbox[1]) / 2.0))
-    btr = from_origin(bbox[0], bbox[3], 2.0, 2.0)
-    band = rasterize([(c["line"].buffer(BAND_M), i + 1) for i, c in enumerate(chains)], out_shape=(bh, bw), transform=btr, fill=0, dtype=np.int32)
-    br = np.clip(((bbox[3] - pts["y"]) / 2.0).astype(np.int64), 0, bh - 1)
-    bc = np.clip(((pts["x"] - bbox[0]) / 2.0).astype(np.int64), 0, bw - 1)
-    pts["road"] = band[br, bc].astype(np.int16)
-    return pts
 
 
 def naip_tiled(frame: Frame, bbox, road_band, out: Path, cache: Path, res: float = 1.0, area=None) -> dict:
@@ -1035,7 +1205,9 @@ def profile_tiled(line: LineString, ldir: Path, pts: dict | None, road_index: in
     chm = LazyRaster(_raster(ldir, "chm"))
     try:
         if pts is None:
-            sub = {"x": np.zeros(0), "y": np.zeros(0), "z": np.zeros(0), "cls": np.zeros(0, np.uint8), "rn": np.zeros(0, np.uint8), "nr": np.zeros(0, np.uint8), "i": np.zeros(0, np.uint16)}
+            sub = _empty_near()
+        elif isinstance(pts, NearCloud):
+            sub = pts.points_for(int(road_index)) if road_index is not None else _empty_near()
         elif road_index is not None and "road" in pts:
             span = road_index_cache[1].get(int(road_index)) if road_index_cache is not None else None
             if span is not None:
@@ -1098,7 +1270,8 @@ def _profile_worker(task: tuple) -> dict | None:
     over_s = task[3] if len(task) > 3 else None
     ctx = _PROFILE_CTX
     try:
-        return profile_tiled(line, ctx["ldir"], ctx["pts"], road_index, road_index_cache=ctx["cache"], crossings_over_s=over_s)
+        pts = NearCloud(ctx["ldir"]) if ctx.get("near") else ctx["pts"]
+        return profile_tiled(line, ctx["ldir"], pts, road_index, road_index_cache=ctx["cache"], crossings_over_s=over_s)
     except Exception as exc:  # a bad branch must not take the bake down
         print(f"  branch  {ident} profile failed: {exc}", flush=True)
         return None
@@ -1120,7 +1293,8 @@ def profile_many(tasks: list, ldir: Path, pts: dict | None, jobs: int | None = N
 
     tasks = list(tasks)
     total = len(tasks)
-    cache = build_road_index(pts)
+    near = isinstance(pts, NearCloud)
+    cache = None if near else build_road_index(pts)
     jobs = _default_jobs() if jobs is None else int(jobs)
     jobs = max(1, min(jobs, total or 1))
     # One status a minute beats an hour of silence: this is 10,137 independent profiles and the
@@ -1140,7 +1314,7 @@ def profile_many(tasks: list, ldir: Path, pts: dict | None, jobs: int | None = N
         p.close()
         return out
     global _PROFILE_CTX
-    _PROFILE_CTX = {"ldir": ldir, "pts": pts, "cache": cache}
+    _PROFILE_CTX = {"ldir": ldir, "pts": None if near else pts, "cache": cache, "near": near}
     try:
         ctx = mp.get_context("fork")
     except ValueError:  # no fork (not Linux): fall back rather than pickle the cloud
@@ -1241,17 +1415,18 @@ def reprofile(site_dir: Path) -> dict:
         coords = [c for part in parts for c in part]
         if len(coords) >= 2:
             chains.append({"id": sib.get("id"), "line": LS(coords), "primary": False, "sib": sib})
-    las = laspy.read(ldir / "road_band.laz")
-    pts = {"x": np.asarray(las.x), "y": np.asarray(las.y), "z": np.asarray(las.z), "cls": np.asarray(las.classification).astype(np.uint8), "rn": np.asarray(las.return_number).astype(np.uint8), "nr": np.asarray(las.number_of_returns).astype(np.uint8), "i": np.asarray(las.intensity).astype(np.uint16)}
-    xmin, ymin = float(pts["x"].min()) - 50, float(pts["y"].min()) - 50
-    xmax, ymax = float(pts["x"].max()) + 50, float(pts["y"].max()) + 50
-    bw, bh = int(np.ceil((xmax - xmin) / 2.0)), int(np.ceil((ymax - ymin) / 2.0))
-    btr = from_origin(xmin, ymax, 2.0, 2.0)
-    band = rasterize([(c["line"].buffer(BAND_M), i + 1) for i, c in enumerate(chains)], out_shape=(bh, bw), transform=btr, fill=0, dtype=np.int32)
-    br = np.clip(((ymax - pts["y"]) / 2.0).astype(np.int64), 0, bh - 1)
-    bc = np.clip(((pts["x"] - xmin) / 2.0).astype(np.int64), 0, bw - 1)
-    pts["road"] = band[br, bc].astype(np.int16)
-    print(f"  reprofile {len(pts['x']):,} near-road points, {len(chains)} chains", flush=True)
+    site = json.loads((site_dir / "site.json").read_text())
+    frame = Frame(site["frame"]["epsg"], tuple(site["frame"]["origin"]))
+    laz = ldir / "road_band.laz"
+    with laspy.open(laz) as r:
+        held = int(r.header.point_count)
+        xmin, ymin = float(r.header.mins[0]) - 50, float(r.header.mins[1]) - 50
+        xmax, ymax = float(r.header.maxs[0]) + 50, float(r.header.maxs[1]) + 50
+    bbox = (xmin, ymin, xmax, ymax)
+    pts = _index_existing_laz(bbox, chains, ldir, frame.crs)
+    if pts is None or len(pts) != held:
+        raise RuntimeError(f"reprofile: road_band.laz holds {held:,} points and the road index holds {0 if pts is None else len(pts):,}")
+    print(f"  reprofile {len(pts):,} near-road points, {len(chains)} chains", flush=True)
     # defensive on the READ as well as the write: a branches.json from a run that crashed part-way
     # can hold records with no id, and re-profiling is exactly how you recover from that
     branches_old: dict[str, dict] = {}

@@ -233,20 +233,23 @@ def measure(site_dir: Path, dtm_override: Path | None = None, chm_override: Path
     laz = site_dir / "lidar" / "road_band.laz"
     if laz.exists():
         try:
-            import laspy
+            from . import lidar
 
-            las = laspy.read(laz)
-            c = np.asarray(las.classification)
-            g = c == 2
-            x, y = np.asarray(las.x)[g], np.asarray(las.y)[g]
-            it = np.asarray(las.intensity)[g].astype(np.float32)
-            col = (x - bounds.left).astype(int)
-            row = (bounds.top - y).astype(int)
             H, W = dtm.shape
-            ok = (col >= 0) & (col < W) & (row >= 0) & (row < H)
-            flat = row[ok] * W + col[ok]
-            sums = np.bincount(flat, weights=it[ok], minlength=W * H)
-            cnt = np.bincount(flat, minlength=W * H)
+            sums = np.zeros(W * H, np.float64)
+            cnt = np.zeros(W * H, np.int64)
+            for pts in lidar.laz_chunks(laz):
+                g = pts["cls"] == 2
+                if not g.any():
+                    continue
+                x, y = pts["x"][g], pts["y"][g]
+                it = pts["i"][g].astype(np.float32)
+                col = (x - bounds.left).astype(int)
+                row = (bounds.top - y).astype(int)
+                ok = (col >= 0) & (col < W) & (row >= 0) & (row < H)
+                flat = row[ok] * W + col[ok]
+                sums += np.bincount(flat, weights=it[ok], minlength=W * H)
+                cnt += np.bincount(flat, minlength=W * H)
             imean = np.where(cnt > 0, sums / np.maximum(cnt, 1), np.nan).reshape(H, W)
             verge = core & (slope < 8) & bare & np.isfinite(imean)
             ref = float(np.nanmedian(imean[verge])) if verge.any() else np.nan

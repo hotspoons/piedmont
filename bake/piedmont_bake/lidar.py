@@ -94,7 +94,7 @@ def _get_json(url: str, cache: Path) -> dict:
 
 
 def fetch_points(frame: Frame, bbox: tuple[float, float, float, float], cache: Path, jobs: int = 16, clip: Polygon | None = None, road_band: Polygon | None = None) -> tuple[dict, dict]:
-    """The whole road band's points in memory, for the single-image paths. See point_batches."""
+    """The whole road band's points in memory. The bake uses `stream_rasters` instead."""
     meta: dict = {}
     # no DEM check per batch here: both callers run check_units on the whole cloud afterwards
     parts = [p for _, p in point_batches(frame, bbox, cache, clip, meta, None, jobs, road_band=road_band) if p]
@@ -540,6 +540,205 @@ def rasters(pts: dict, bbox, frame: Frame, road_band: Polygon, out_dir: Path) ->
     las.write(out_dir / "road_band.laz")
 
     return {"points_in_road_band": int(len(z)), "classes": classes, "grid": [w, h], "rasters": ["dtm.tif", "dsm.tif", "chm.tif", "deck_z.tif", "deck_n.tif", "building_n.tif"], "pts": pts, "dtm": dtm_filled, "chm": chm, "transform": tr}
+
+
+#: One road-band point on the spill, while the batches are read and dropped.
+_SPILL = np.dtype([("x", "<f8"), ("y", "<f8"), ("z", "<f8"), ("cls", "u1"), ("rn", "u1"), ("nr", "u1"), ("i", "<u2")])
+#: Points read from a LAZ or a spill at once. The peak follows the chunk, not the cloud.
+STREAM_CHUNK = 2_000_000
+
+
+def _empty_pts() -> dict:
+    return {"x": np.zeros(0), "y": np.zeros(0), "z": np.zeros(0), "cls": np.zeros(0, np.uint8), "rn": np.zeros(0, np.uint8), "nr": np.zeros(0, np.uint8), "i": np.zeros(0, np.uint16)}
+
+
+def laz_chunks(path: Path, chunk: int = STREAM_CHUNK):
+    """The points of a LAZ, a chunk at a time. The file is never held whole."""
+    with laspy.open(path) as r:
+        for rec in r.chunk_iterator(chunk):
+            yield {
+                "x": np.asarray(rec.x), "y": np.asarray(rec.y), "z": np.asarray(rec.z),
+                "cls": np.asarray(rec.classification).astype(np.uint8),
+                "rn": np.asarray(rec.return_number).astype(np.uint8),
+                "nr": np.asarray(rec.number_of_returns).astype(np.uint8),
+                "i": np.asarray(rec.intensity).astype(np.uint16),
+            }
+
+
+def points_beside_laz(laz: Path, line: LineString, within: float = 14.0) -> dict:
+    """The points of `road_band.laz` within `within` metres of one road. The rest stay on disk."""
+    parts = []
+    for pts in laz_chunks(laz):
+        which, _, _ = beside(line, pts["x"], pts["y"], within)
+        if len(which):
+            parts.append({k: v[which] for k, v in pts.items()})
+    if not parts:
+        return _empty_pts()
+    return {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+
+
+def _spill_chunks(path: Path, chunk: int = STREAM_CHUNK):
+    with path.open("rb") as f:
+        while True:
+            rec = np.fromfile(f, dtype=_SPILL, count=chunk)
+            if len(rec) == 0:
+                return
+            yield rec
+
+
+def stream_rasters(frame: Frame, bbox, cache: Path, clip, road_band: Polygon, out_dir: Path, dem_path: Path | None = None) -> tuple[dict, dict]:
+    """Read the road band in batches, write its rasters and `road_band.laz`, and keep no cloud in memory.
+
+    The batches are spilled to disk as they arrive. A second pass over that spill applies the
+    vertical unit and the class-17 judgement, fills the 1 m rasters, and writes the LAZ a chunk at
+    a time. The profile of a road then reads only the points beside that road.
+    """
+    import pyproj
+
+    out_dir.mkdir(exist_ok=True)
+    spill = out_dir / "band.spill"
+    spill.unlink(missing_ok=True)
+    meta: dict = {}
+    counts = np.zeros(32, np.int64)
+    ground_x, ground_y, ground_z = [], [], []
+    kept = 0
+    with spill.open("wb") as sf:
+        for label, part in point_batches(frame, bbox, cache, clip, meta, dem_path, road_band=road_band):
+            if not part:
+                continue
+            x, y = part["x"], part["y"]
+            foc = part.get("road_band")
+            if foc is None:
+                foc = shapely.contains_xy(road_band, x, y)
+            if not np.any(foc):
+                continue
+            rec = np.empty(int(foc.sum()), dtype=_SPILL)
+            rec["x"], rec["y"], rec["z"] = x[foc], y[foc], part["z"][foc]
+            rec["cls"] = part["cls"][foc]
+            rec["rn"], rec["nr"], rec["i"] = part["rn"][foc], part["nr"][foc], part["i"][foc]
+            rec.tofile(sf)
+            kept += len(rec)
+            counts += np.bincount(rec["cls"], minlength=32)[:32]
+            g = rec["cls"] == 2
+            if g.any() and sum(len(a) for a in ground_z) < 20000:
+                take = min(int(g.sum()), 20000 - sum(len(a) for a in ground_z))
+                idx = np.flatnonzero(g)[:take]
+                ground_x.append(rec["x"][idx])
+                ground_y.append(rec["y"][idx])
+                ground_z.append(rec["z"][idx])
+            print(f"  lidar   {label}: {len(rec):,} points kept", flush=True)
+    if kept == 0:
+        spill.unlink(missing_ok=True)
+        raise RuntimeError("the lidar sources intersect the bbox but hold no points in it")
+    print(f"  lidar   {kept:,} points in bbox", flush=True)
+    meta["points"] = kept
+
+    factor = 1.0
+    if dem_path is not None and ground_z:
+        sample = {"x": np.concatenate(ground_x), "y": np.concatenate(ground_y), "z": np.concatenate(ground_z), "cls": np.full(sum(len(a) for a in ground_z), 2, np.uint8)}
+        factor = check_units(sample, dem_path)
+    meta["z_factor"] = factor
+    share17 = float(counts[17]) / max(1, kept)
+    share18 = float(counts[18]) / max(1, kept)
+    trust = share17 <= 0.03
+    quality = {"class17_share": round(share17, 4), "class18_share": round(share18, 4), "class17_trusted": trust}
+    if not trust:
+        quality["note"] = "class 17/18 demoted to unassigned: implausible share, vendor used them as junk bins"
+        print(f"  lidar   class 17 = {share17:.1%} of points — not bridge decks; demoted with class 18", flush=True)
+        counts[1] += counts[17] + counts[18]
+        counts[17] = counts[18] = 0
+    meta["classification"] = quality
+
+    w, h, tr = _grid(bbox)
+    inside = rasterize([(road_band, 1)], out_shape=(h, w), transform=tr, fill=0, dtype=np.uint8).astype(bool)
+    dtm = np.full(w * h, np.inf, np.float32)
+    dsm = np.full(w * h, -np.inf, np.float32)
+    veg_max = np.full(w * h, -np.inf, np.float32)
+    deck_z = np.full(w * h, -np.inf, np.float32)
+    deck_n = np.zeros(w * h, np.uint32)
+    bld_n = np.zeros(w * h, np.uint32)
+    xmin, ymin = np.inf, np.inf
+    for rec in _spill_chunks(spill):
+        xmin = min(xmin, float(rec["x"].min()))
+        ymin = min(ymin, float(rec["y"].min()))
+
+    hdr = laspy.LasHeader(point_format=6, version="1.4")
+    hdr.offsets = [float(np.floor(xmin)), float(np.floor(ymin)), 0.0]
+    hdr.scales = [0.01, 0.01, 0.01]
+    hdr.add_crs(pyproj.CRS.from_user_input(frame.crs))
+    laz = out_dir / "road_band.laz"
+    tmp = laz.with_name("road_band.part.laz")
+    written = 0
+    try:
+        with laspy.open(tmp, mode="w", header=hdr, do_compress=True) as writer:
+            for rec in _spill_chunks(spill):
+                z = rec["z"] * factor if factor != 1.0 else rec["z"]
+                cls = rec["cls"]
+                if not trust:
+                    cls = np.where((cls == 17) | (cls == 18), 1, cls).astype(np.uint8)
+                row, col, ok = _cells({"x": rec["x"], "y": rec["y"]}, bbox, w, h)
+                keep = ok.copy()
+                keep[ok] &= inside[row[ok], col[ok]]
+                if not keep.any():
+                    continue
+                row, col = row[keep], col[keep]
+                flat = row * w + col
+                zz, cc = z[keep].astype(np.float32), cls[keep]
+                np.minimum.at(dtm, flat[cc == 2], zz[cc == 2])
+                np.maximum.at(dsm, flat, zz)
+                veg = ((cc >= 3) & (cc <= 5)) | (cc == 1)
+                np.maximum.at(veg_max, flat[veg], zz[veg])
+                deck = cc == 17
+                np.maximum.at(deck_z, flat[deck], zz[deck])
+                deck_n += np.bincount(flat[deck], minlength=w * h).astype(np.uint32)
+                bld_n += np.bincount(flat[cc == 6], minlength=w * h).astype(np.uint32)
+                out = laspy.ScaleAwarePointRecord.zeros(int(keep.sum()), header=writer.header)
+                out.x, out.y, out.z = rec["x"][keep], rec["y"][keep], z[keep]
+                out.classification = cc
+                out.return_number, out.number_of_returns, out.intensity = rec["rn"][keep], rec["nr"][keep], rec["i"][keep]
+                writer.write_points(out)
+                written += int(keep.sum())
+        tmp.replace(laz)
+    finally:
+        tmp.unlink(missing_ok=True)
+        spill.unlink(missing_ok=True)
+
+    dtm = dtm.reshape(h, w)
+    dtm[dtm == np.inf] = np.nan
+    dsm = dsm.reshape(h, w)
+    dsm[dsm == -np.inf] = np.nan
+    veg_max = veg_max.reshape(h, w)
+    veg_max[veg_max == -np.inf] = np.nan
+    deck_z = deck_z.reshape(h, w)
+    deck_z[deck_z == -np.inf] = np.nan
+    deck_n = deck_n.reshape(h, w).astype(np.uint16)
+    bld_n = bld_n.reshape(h, w).astype(np.uint16)
+    dtm_filled = _fill_nan(dtm.copy())
+    nan = np.isnan(dtm)
+    if nan.any():
+        dist = ndimage.distance_transform_edt(nan)
+        far = nan & (dist > 10)
+        dem_file = out_dir.parent / "dem_1m.tif"
+        if far.any() and dem_file.exists():
+            with rasterio.open(dem_file) as src:
+                from rasterio.windows import from_bounds
+                win = from_bounds(*bbox, transform=src.transform)
+                dem_here = src.read(1, window=win, boundless=True, out_shape=(h, w), resampling=rasterio.enums.Resampling.bilinear, fill_value=src.nodata if src.nodata is not None else -9999).astype(np.float32)
+            ok = dem_here > -9000
+            dtm_filled[far & ok] = dem_here[far & ok]
+            print(f"  lidar   coverage {100 * (1 - nan.mean()):.1f} %; {far.sum():,} cells (>10 m from lidar) filled from the 3DEP DEM", flush=True)
+    chm = np.clip(np.nan_to_num(veg_max - dtm_filled, nan=0.0), 0, 80).astype(np.float32)
+    chm[deck_n > 0] = 0
+    crs = frame.crs
+    _write(out_dir / "dtm.tif", np.nan_to_num(dtm, nan=-9999).astype(np.float32), tr, crs, -9999)
+    _write(out_dir / "dsm.tif", np.nan_to_num(dsm, nan=-9999).astype(np.float32), tr, crs, -9999)
+    _write(out_dir / "chm.tif", chm, tr, crs)
+    _write(out_dir / "deck_z.tif", np.nan_to_num(deck_z, nan=-9999).astype(np.float32), tr, crs, -9999)
+    _write(out_dir / "deck_n.tif", deck_n, tr, crs)
+    _write(out_dir / "building_n.tif", bld_n, tr, crs)
+    classes = {CLASS_NAMES.get(i, str(i)): int(c) for i, c in enumerate(counts) if c}
+    result = {"points_in_road_band": written, "classes": classes, "grid": [w, h], "rasters": ["dtm.tif", "dsm.tif", "chm.tif", "deck_z.tif", "deck_n.tif", "building_n.tif"], "dtm": dtm_filled, "chm": chm, "transform": tr}
+    return meta, result
 
 
 def _runs(mask: np.ndarray) -> list[tuple[int, int]]:

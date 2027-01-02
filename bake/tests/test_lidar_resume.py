@@ -85,17 +85,16 @@ class ResumeTest(unittest.TestCase):
             meta = {k: v for k, v in got.items() if k != "pts"}
             self.assertEqual(meta["source"], "ept")
             self.assertEqual(meta["near_road_points"], 6)
-            self.assertEqual(len(got["pts"]["x"]), 6)
+            self.assertEqual(len(got["pts"]), 6)
 
     def test_the_road_index_is_recomputed_from_the_chains(self):
-        # road_band.laz does not store which chain a point belongs to; profile_tiled needs it, and
-        # the only correct source is the same 2 m band the bake rasterised.
+        # road_band.laz does not store which chain a point belongs to; the index rebuilt from the
+        # same 2 m band the bake rasterised is what profile_tiled reads.
         with tempfile.TemporaryDirectory() as d:
             finish(Path(d), near_points())
             got = nt._resume_lidar(FRAME, BBOX, CHAINS, Path(d))
-            road = got["pts"]["road"]
-            self.assertEqual(int((road == 1).sum()), 3, "three points sit on r00")
-            self.assertEqual(int((road == 2).sum()), 3, "three points sit on r01")
+            self.assertEqual(len(got["pts"].points_for(1)["x"]), 3, "three points sit on r00")
+            self.assertEqual(len(got["pts"].points_for(2)["x"]), 3, "three points sit on r01")
 
     def test_no_marker_is_not_reused(self):
         with tempfile.TemporaryDirectory() as d:

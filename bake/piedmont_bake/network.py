@@ -938,16 +938,13 @@ def fetch_site(site: dict, half_width: float, lidar_half_width: float, skip: set
             branches.append(branch_rec(c, bp))
         print(f"  branch  {len(branches)} branches profiled from the DEM, {failed} failed; no structures (a surface model has no bridge decks)", flush=True)
     elif "lidar" not in skip:
-        # the single-image path: the whole road band's points in memory, as for a single road.
-        # STILL THE STREETS ONLY, on purpose: this path holds every point at once (lidar.rasters),
-        # so the region's points would be the region's memory. Only a hand-written site under 6 km
-        # with no `tiled` gets here -- the editor marks every bake tiled -- and its canopy past the
-        # band comes from the global model (fetched below for `world` sites).
+        # the single-image path: the streets only, read in batches. The rasters and road_band.laz
+        # are written from disk, and a profile reads only the points beside its own road.
         ldir = out / "lidar"
         ldir.mkdir(exist_ok=True)
         lbbox = snap_bbox(lidar_road_band.bounds)
         try:
-            pts, meta = lidar.fetch_points(frame, lbbox, cache, clip=lidar_road_band)
+            meta, r = lidar.stream_rasters(frame, lbbox, cache, lidar_road_band, lidar_road_band, ldir, out / "dem_1m.tif" if (out / "dem_1m.tif").exists() else None)
         except Exception as exc:
             # the same border, on the path a small site takes. lidar.py raises its own message
             # rather than NoLidarHere, so the test is on what it says.
@@ -973,18 +970,12 @@ def fetch_site(site: dict, half_width: float, lidar_half_width: float, skip: set
                 pbr.tick()
             pbr.close()
             print(f"  branch  {len(branches)} branches profiled from the DEM; no structures", flush=True)
-            pts = None
-        if pts is not None:  # the lidar half; the DEM fallback above already wrote its profiles
-            if (out / "dem_1m.tif").exists():
-                f = lidar.check_units(pts, out / "dem_1m.tif")
-                if f != 1.0:
-                    pts["z"] = pts["z"] * f
-                meta["z_factor"] = f
-            meta["classification"] = lidar.classification_quality(pts)
-            r = lidar.rasters(pts, lbbox, frame, lidar_road_band, ldir)
+            r = None
+        if r is not None:  # the lidar half; the DEM fallback above already wrote its profiles
+            laz = ldir / "road_band.laz"
             over_s = [c["s"] for c in V["crossings"] if c.get("relation") == "over"]
             with progress.heartbeat("profile", f"primary {prim['ident']} {prim['line'].length / 1000:.0f} km"):
-                prof = lidar.profile(prim["line"], r["dtm"], r["chm"], r["transform"], r["pts"], crossings_over_s=over_s)
+                prof = lidar.profile(prim["line"], r["dtm"], r["chm"], r["transform"], lidar.points_beside_laz(laz, prim["line"]), crossings_over_s=over_s)
             (out / "profile.json").write_text(json.dumps(prof))
             cls = r["classes"]
             print(f"  lidar   {r['points_in_road_band']:,} pts in road band; ground {cls.get('ground', 0):,} veg {cls.get('veg_high', 0) + cls.get('veg_med', 0) + cls.get('veg_low', 0):,} building {cls.get('building', 0):,} bridge_deck {cls.get('bridge_deck', 0):,}")
@@ -995,7 +986,7 @@ def fetch_site(site: dict, half_width: float, lidar_half_width: float, skip: set
             for c in R["chains"]:
                 if c is prim:
                     continue
-                branches.append(branch_rec(c, lidar.profile(c["line"], r["dtm"], r["chm"], r["transform"], r["pts"])))
+                branches.append(branch_rec(c, lidar.profile(c["line"], r["dtm"], r["chm"], r["transform"], lidar.points_beside_laz(laz, c["line"]))))
                 pbr.tick()
             pbr.close()
             print(f"  branch  {len(branches)} branches profiled, {sum(len(b['structures']) for b in branches)} structures on them", flush=True)

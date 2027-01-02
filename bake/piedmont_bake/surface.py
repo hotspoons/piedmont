@@ -27,12 +27,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import laspy
 import numpy as np
 import rasterio
 from shapely.geometry import LineString
 from shapely.ops import substring
 
+from . import lidar
 from . import progress
 
 LANE_M = 3.66
@@ -163,20 +163,23 @@ def measure(site_dir: Path) -> dict | None:
     # --- lidar intensity: ground returns inside the lanes, and on the verge for a reference -----
     laz = site_dir / "lidar" / "road_band.laz"
     if laz.exists():
-        las = laspy.read(laz)
-        c = np.asarray(las.classification)
-        g = c == 2
-        gx = np.asarray(las.x)[g]
-        gy = np.asarray(las.y)[g]
-        inten = np.asarray(las.intensity)[g].astype(np.float64)
-        d, s_of = _polyline_measures(sp["coords"], gx, gy)
-        bins = np.clip((s_of / STEP_M).astype(int), 0, n - 1)
         half_all = np.array([lanes_at(v) for v in s_arr], dtype=float) * (LANE_M / 2.0)
-        half = half_all[bins]
-        lane = d <= half - 0.3
-        verge = (d >= 12) & (d <= 30)
-        lane_med = _bin_median(inten[lane], bins[lane], n, 30)
-        verge_med = _bin_median(inten[verge], bins[verge], n, 30)
+        lane_i, lane_b, verge_i, verge_b = [], [], [], []
+        for pts in lidar.laz_chunks(laz):
+            g = pts["cls"] == 2
+            if not g.any():
+                continue
+            gx, gy = pts["x"][g], pts["y"][g]
+            inten = pts["i"][g].astype(np.float64)
+            d, s_of = _polyline_measures(sp["coords"], gx, gy)
+            bins = np.clip((s_of / STEP_M).astype(int), 0, n - 1)
+            half = half_all[bins]
+            lane = d <= half - 0.3
+            verge = (d >= 12) & (d <= 30)
+            lane_i.append(inten[lane]); lane_b.append(bins[lane])
+            verge_i.append(inten[verge]); verge_b.append(bins[verge])
+        lane_med = _bin_median(np.concatenate(lane_i) if lane_i else np.zeros(0), np.concatenate(lane_b) if lane_b else np.zeros(0, int), n, 30)
+        verge_med = _bin_median(np.concatenate(verge_i) if verge_i else np.zeros(0), np.concatenate(verge_b) if verge_b else np.zeros(0, int), n, 30)
         rec["lidar_lane_intensity"] = [None if np.isnan(v) else round(float(v)) for v in lane_med]
         rec["lidar_verge_intensity"] = [None if np.isnan(v) else round(float(v)) for v in verge_med]
         verge_ref = float(np.nanmedian(verge_med)) if np.isfinite(np.nanmedian(verge_med)) else None
