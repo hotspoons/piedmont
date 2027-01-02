@@ -2595,7 +2595,10 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         "water": _enu_water(frame, features.get("water"), ox, oy),
     }
     print("  export  manifest dict ready", flush=True)
-    del paths, driveways, stubs, power, signals, parking, barriers, street, siblings, features, derived, enu_derived, tall, retaining
+    # `enu_derived` stays: a small map never spills its buildings, and the vector-tile check below still asks how many there are.
+    # The summary stays too: the return at the end reports it, and a small map never reads `derived` back.
+    building_summary = derived.get("summary") or {}
+    del paths, driveways, stubs, power, signals, parking, barriers, street, siblings, features, derived, tall, retaining
     import gc
 
     gc.collect()
@@ -2639,6 +2642,9 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         print(f"  walks   failed: {exc}", flush=True)
         if "out" not in dir() or out is None:
             out = _load_out(web)
+    # The spill above wrote `out` and read it back, so `layers` is no longer the dict inside `out`.
+    # Pyramid and outer are written into `layers` next; they have to land in the manifest that is saved.
+    layers = out["layers"]
     # network sites (cadre §6): every other road as a first-class branch — coords with lidar grade,
     # junctions, profile, structures. `siblings` above stays as it was for the old viewer path.
     try:
@@ -2676,7 +2682,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     # It runs HERE, after the branches and the intersections are in `out`, because the fine levels
     # are written with the road grading folded in (`pyramid.GRADE_MAX_PX_M`, grade.py) and the
     # grading is the viewer's: the same manifest the viewer will read is what it is built from.
-    # `layers` is the dict `out["layers"]` already refers to, so the block lands in the manifest.
+    # `layers` was rebound to `out["layers"]` after the spill, so the block lands in the manifest.
     pyr = os.environ.get("PIEDMONT_PYRAMID", "1").strip().lower()
     pl = None
     if pyr not in ("0", "false", "no", "off"):
@@ -2811,7 +2817,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     except Exception as exc:
         print(f"  stunts  SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
 
-    return {"layers": list(layers), "bytes": sum(f.stat().st_size for f in web.iterdir()), "buildings": derived["summary"]}
+    return {"layers": list(layers), "bytes": sum(f.stat().st_size for f in web.iterdir()), "buildings": building_summary}
 
 
 def site_names(sites_dir: Path) -> dict[str, str]:
