@@ -1,11 +1,11 @@
 #!/bin/bash
-# The Mac's disk image and the installer for Windows of exactly one commit, on Linux, in one command:
-#   bash rust/tools/pack.sh <commit> [mac] [windows]      both when neither is named, the Mac's first
+# The Mac's disk image, the installer for Windows and the Linux archive of exactly one commit, on Linux, in one command:
+#   bash rust/tools/pack.sh <commit> [mac] [windows] [linux]      Mac and Windows when none is named, the Mac's first
 # It goes on by itself in the background, whatever becomes of whoever started it, and says where its words go.
 #   WAIT=1    stay until it is done, and end with its exit code
 #   MAPS="a b"   the maps that go in (crofton-bowie-md), out of $SITES (/workspace/maps/live, or else data/sites); each trimmed by pack-map.py
-# What it makes is in $OUT: Piedmont-<commit>-macos-arm64.dmg, Piedmont-<commit>-windows-setup.exe, and beside each a .txt
-# with its size and sum. A package is put there only when all of it went well. The Mac's is not signed by a developer Apple knows.
+# What it makes is in $OUT: Piedmont-<commit>-macos-arm64.dmg, Piedmont-<commit>-windows-setup.exe, Piedmont-<commit>-linux-<arch>.tar.gz,
+# and beside each a .txt with its size and sum. A package is put there only when all of it went well. The Mac's is not signed by a developer Apple knows.
 # It builds in a tree of its own ($TREE) that keeps its target folder, so the next commit takes only what changed.
 # The tools: macos/tools.sh and windows/tools.sh, and what they say to export in $TOOLS/env.sh.
 REPO=${REPO:-/workspace/piedmont}; TREE=${TREE:-/workspace/wt/builds-release}
@@ -15,7 +15,7 @@ MAPS=${MAPS:-crofton-bowie-md}
 [ -n "$1" ] || { sed -n '2,12p' "$0"; exit 2; }
 C=$(git -C "$REPO" rev-parse --verify -q "$1^{commit}") || { git -C "$REPO" fetch -q origin; C=$(git -C "$REPO" rev-parse --verify -q "$1^{commit}"); } || { echo "there is no commit $1"; exit 2; }
 shift; WHAT=${*:-mac windows}
-for w in $WHAT; do case $w in mac|windows) ;; *) echo "what is $w?"; exit 2 ;; esac; done
+for w in $WHAT; do case $w in mac|windows|linux) ;; *) echo "what is $w?"; exit 2 ;; esac; done
 S=${C:0:9}; mkdir -p "$OUT" "$LOCKS"; LOG=$OUT/pack-$S.log
 if [ -z "$PACKING" ]; then
   # (a copy: the script may change while it runs)
@@ -68,7 +68,7 @@ give() {
 }
 cd rust || fail "no rust"
 for w in $WHAT; do
-  T1=$SECONDS; rm -rf dist/macos dist/windows; say "$w begins"
+  T1=$SECONDS; rm -rf dist/macos dist/windows dist/linux; say "$w begins"
   case $w in
   mac) packs tools/macos/app.py || fail "the Mac's"
     (cd dist/macos && sha256sum --quiet -c SHA256SUMS) && [ -f dist/macos/Piedmont-macos-arm64.dmg ] || fail "the Mac's disk image"
@@ -76,8 +76,11 @@ for w in $WHAT; do
   windows) packs tools/windows/app.py || fail "the one for Windows"
     (cd dist/windows && sha256sum --quiet -c SHA256SUMS) || fail "the sum of the one for Windows"
     give "$(ls dist/windows/Piedmont-*-setup.exe)" "Piedmont-$S-windows-setup.exe" ;;
+  linux) packs tools/linux/app.py || fail "the one for Linux"
+    (cd dist/linux && sha256sum --quiet -c SHA256SUMS) || fail "the sum of the one for Linux"
+    give "$(ls dist/linux/Piedmont-linux-*.tar.gz)" "Piedmont-$S-linux-$(uname -m | sed 's/aarch64/arm64/;s/x86_64/x86-64/').tar.gz" ;;
   esac
   say "$w PACKED in $((SECONDS - T1)) s"
 done
-rm -rf dist/macos dist/windows; rm -f "$OUT/.pack-$S.sh"
+rm -rf dist/macos dist/windows dist/linux; rm -f "$OUT/.pack-$S.sh"
 say "ALL PACKED in $((SECONDS - T0)) s; $(du -sh target | cut -f1) in target"

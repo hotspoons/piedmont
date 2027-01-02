@@ -132,8 +132,8 @@ fn kept(write: impl FnOnce(&mut serde_json::Value)) {
 pub fn sounds() -> PathBuf { beside("sounds").unwrap_or_else(|| if option_env!("PIEDMONT_PACKED").is_some() { "sounds" } else { concat!(env!("CARGO_MANIFEST_DIR"), "/../../../apps/game/public/sounds") }.into()) }
 /// the folder with the maps that came with the program, as `--data` would say it
 pub fn packed() -> Option<String> { beside("sites").and_then(|d| Some(d.parent()?.to_string_lossy().into())) }
-/// is this the program in a Mac's Piedmont.app, or one that was packed for Windows?
-pub fn bundled() -> bool { cfg!(windows) && option_env!("PIEDMONT_PACKED").is_some() || std::env::current_exe().is_ok_and(|p| p.parent().is_some_and(|d| d.ends_with("Contents/MacOS"))) }
+/// is this the program in a Mac's Piedmont.app, or one that was packed for Windows or Linux?
+pub fn bundled() -> bool { (cfg!(windows) || cfg!(target_os = "linux")) && option_env!("PIEDMONT_PACKED").is_some() || std::env::current_exe().is_ok_and(|p| p.parent().is_some_and(|d| d.ends_with("Contents/MacOS"))) }
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {

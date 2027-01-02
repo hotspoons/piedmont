@@ -1,4 +1,4 @@
-"""What others made that is in a packaged program, and the licences they gave it under: for macos/app.py and windows/app.py."""
+"""What others made that is in a packaged program, and the licences they gave it under: for macos/app.py, windows/app.py and linux/app.py."""
 
 import collections
 import json

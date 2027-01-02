@@ -1,5 +1,5 @@
 """Stops a package or a page that has something private in it: names and addresses of those who work on it, their machines, keys.
-macos/app.py, windows/app.py and build-web.sh go through it; `python3 -I rust/tools/private.py <folder>` looks at any other."""
+macos/app.py, windows/app.py, linux/app.py and build-web.sh go through it; `python3 -I rust/tools/private.py <folder>` looks at any other."""
 
 import collections
 import ipaddress
@@ -21,10 +21,11 @@ def said(*a: str | Path, **k) -> str:
 def ours() -> set[str]:
     """the names, addresses and machines of those who work on this, out of the repository itself, in small letters"""
     out = set()
-    who = collections.Counter(said("git", "log", "--format=%an%x09%ae", cwd=REPO).splitlines())
+    git = ("git", "-c", f"safe.directory={REPO}")
+    who = collections.Counter(said(*git, "log", "--format=%an%x09%ae", cwd=REPO).splitlines())
     for name, mail in (w.lower().split("\t") for w, n in who.items() if n >= 10):
         out |= {name, name.split()[-1], mail, mail.split("@")[-1]}
-    for url in re.findall(r"\t(\S+) ", said("git", "remote", "-v", cwd=REPO).lower()):
+    for url in re.findall(r"\t(\S+) ", said(*git, "remote", "-v", cwd=REPO).lower()):
         host, _, path = re.sub(r"^\w+://([^@/]*@)?", "", url).partition("/")
         out |= {host, ".".join(host.split(".")[1:])} if host != "github.com" else {path.split("/")[0]}
     out |= {str(REPO).lower(), str(Path.home()).lower(), os.uname().nodename.lower()}

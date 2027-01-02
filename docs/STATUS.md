@@ -51,7 +51,7 @@ One line for each feature. Updated 31 December 2026. How the later work is meant
 | 3 | Ray tracing only for reflections, ambient occlusion and bounced light, together with upscaling (our own, FSR, MetalFX, DLSS) | Planned |
 | 4 | Eyes that adapt to bright and dark | Testing |
 | 5 | Slopes too steep to walk, aircraft that take damage | Started |
-| 6 | Linux package | Planned |
+| 6 | Linux package | Testing |
 
 ## Bigger pieces of work
 

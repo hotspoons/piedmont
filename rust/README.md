@@ -197,6 +197,17 @@ Started without a terminal it writes to `%LOCALAPPDATA%\Piedmont\piedmont.log`, 
 
 The installer is not signed: a downloaded one is stopped by SmartScreen ("Windows protected your PC") until somebody presses "More info" and "Run anyway". `tools/windows/README.txt` goes with the game.
 
+## A Linux archive, made on Linux
+
+```sh
+python3 tools/linux/app.py           # dist/linux: Piedmont-linux-arm64.tar.gz or Piedmont-linux-x86-64.tar.gz, and the folder that is in it
+python3 tools/linux/app.py --map ../data/sites/crofton-world --map ../data/sites/bowie-md      # with these maps
+```
+
+It builds for the machine it runs on. The script checks that the program is for that machine, that every library wanted is one a Linux with Vulkan has, that no directory of the builder's is named in it, that no private address, key, or name from this repository's history is in any file, and that each file comes out of the archive as it went in.
+
+Unpack the archive and run `./piedmont` from that folder. It needs a Vulkan driver, and for a window `libxkbcommon` and X11. The maps, the sounds and the games' modules are beside the program. Started without a terminal it writes to `~/.cache/piedmont/piedmont.log`. Settings and a player's own `sites` are in `~/.config/piedmont`. No address is built in, so it asks no service for anything. `tools/linux/README.txt` goes with the game.
+
 ## Platforms
 
 Looked at on one machine: Linux on Arm, with no graphics card, no pad and no other system.
