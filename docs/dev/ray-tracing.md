@@ -162,10 +162,9 @@ whether a ray starts at the leaf or a metre from it.
 closed woods it is some 1 to 5 %). What was measured there and changes that light by less than one part in twenty, and so is not done: paths that go on after the
 last bounce (+1.5 % over one bounce), and rays that look at leaves one by one and not by how wide they are (-5 %).
 
-**Eyes** (`eyes.rs`). The film is exposed for open ground under this sky. That is right for the usual renderer, whose woods are nearly as light as a field, and shows
-a wood of a few per cent as black. So the picture is looked at after it is traced (64 by 64 places, each a mean of 16 dots, by stops), and where it is darker than
+**Eyes** (`eyes.rs`). The film is exposed for open ground under this sky. A traced wood of a few per cent of that light would show as black, so the picture is looked at after it is traced (64 by 64 places, each a mean of 16 dots, by stops), and where it is darker than
 open ground by more than a street's shadows make it, eyes open: for 0.7 of the difference and twelve times at most, most of it within 1.1 s, and they close within 0.4 s. A
-wood stays darker than a field, and in the open nothing changes. Only the traced picture is exposed by it. The log says how far they are open.
+wood stays darker than a field, and in the open nothing changes. The usual renderer looks at its own picture the same way (`render/src/eyes.rs`). The log says how far they are open.
 
 **Lamps.** Every lamp, headlight, tail light and signal lies in the usual renderer's grid round the eye, at most sixteen to a
 square of 8 m. At each surface one of a square's lamps is drawn by how much it would bring unhindered (weighted reservoir),

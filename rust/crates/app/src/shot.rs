@@ -76,7 +76,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
         if i > 0 { times.add(t.elapsed().as_secs_f64()) }
     }
     let [mid, .., most] = times.say();
-    println!("{} triangles in {} draws at {}x{}: {mid:.1} ms a picture, {most:.1} at most", s.triangles, s.draws, size[0], size[1]);
+    println!("{} triangles in {} draws at {}x{}: {mid:.1} ms a picture, {most:.1} at most; eyes {:.2}", s.triangles, s.draws, size[0], size[1], s.eyes());
     // (whatever is still on its way belongs into the picture)
     for _ in 0..100 { if s.tracer.as_ref().is_none_or(|t| t.built()) { break } piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, None, None, &view, size); finish(&gpu)? }
     if let Some(t) = &s.tracer { println!("{}", t.say()) }
@@ -137,7 +137,7 @@ fn film(gpu: &Gpu, s: &mut Scene, g: &mut Game, o: &Options, dress: &mut piedmon
         if i < 0 || i % every != 0 { continue }
         let to = out.with_file_name(format!("{}-f{:02}.png", out.file_stem().unwrap_or_default().to_string_lossy(), i / every + 1));
         shot(gpu, canvas, &to)?;
-        println!("{}: {:.1} s, {:.0} ms to get there and draw it, eyes {:.2}", to.display(), i as f64 * dt, from.elapsed().as_secs_f64() * 1000.0, s.tracer.as_ref().map_or(1.0, |t| t.eyes()));
+        println!("{}: {:.1} s, {:.0} ms to get there and draw it, eyes {:.2}", to.display(), i as f64 * dt, from.elapsed().as_secs_f64() * 1000.0, s.eyes());
     }
     let [all, traced, rest] = took.map(|t| if t.is_empty() { "nobody tells".into() } else { format!("{:.1} ms, {:.1} at 95 %", t.say()[0], t.say()[1]) });
     println!("a picture in play, waited for: {all}; of it tracing by the card's clock {traced}; denoising {rest}; by parts, of the rest: {:.2?}", s.parts());

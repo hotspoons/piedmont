@@ -49,7 +49,7 @@ One line for each feature. Updated 31 December 2026. How the later work is meant
 | 1 | More frames a second on large screens in the browser: the graphics card needs 24 ms for a picture of 3456 x 2000 | Planned |
 | 2 | Windows package brought up to date | Planned |
 | 3 | Ray tracing only for reflections, ambient occlusion and bounced light, together with upscaling (our own, FSR, MetalFX, DLSS) | Planned |
-| 4 | Eyes that adapt to bright and dark | Planned |
+| 4 | Eyes that adapt to bright and dark | Testing |
 | 5 | Slopes too steep to walk, aircraft that take damage | Started |
 | 6 | Linux package | Planned |
 

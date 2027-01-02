@@ -367,6 +367,8 @@ impl Scene {
     pub fn show_far(&mut self, g: &Gpu, s: Vec<((u32, u32, u32), [bool; 4], Vec<(u32, u32, u32)>)>) { if let Some(t) = &mut self.tracer { t.show_far(g, &s) } self.lands.shown = s; self.hollow(g) }
     /// the tiles of the far ground that are drawn, which of their quarters, north-west, north-east, south-west, south-east, and what is left out of those
     pub fn lands(&self) -> impl Iterator<Item = &((u32, u32, u32), [bool; 4], Vec<(u32, u32, u32)>)> + '_ { self.lands.shown.iter().filter(|s| self.lands.all.contains_key(&s.0)) }
+    /// how often as bright the film has the next picture of the scene's own view, because eyes got used to where they are
+    pub fn eyes(&self) -> f32 { self.tracer.as_ref().map_or_else(|| self.first.as_ref().map_or(1.0, View::eyes), |t| t.eyes()) }
     /// what the card itself took for pictures drawn a moment ago, in milliseconds; none: it does not tell
     pub fn took(&mut self) -> Option<Vec<f64>> { self.first.as_mut().and_then(View::took) }
     /// ms of one of the last pictures by what was drawn, each once; it comes with `took`
@@ -392,6 +394,11 @@ impl Scene {
         if std::mem::take(&mut self.covered) || self.chart.whole() { return self.only_chart(g, v, s, view, pane, fresh) }
         self.kit.close = self.far.close as f32;
         if self.tracer.is_some() { return self.draw_traced(g, v, s, view, pane, fresh) }
+        // (they are used to what the picture before was; one on its own waits for that)
+        if s.still { let _ = d.poll(wgpu::PollType::wait_indefinitely()); }
+        v.eyes.hear();
+        v.eyes.used(&s.sky.light, (!s.still).then_some(s.seconds));
+        self.kit.opened = v.eyes.open();
         v.kept = None;
         // (what water needs is made when there is first some to be seen)
         let sees = crate::scene::clip(&s.eye, size).0;
@@ -582,6 +589,10 @@ impl Scene {
         self.post.bloom(&mut e, &v.reads.common, to);
         self.chart.draw(&mut e);
         self.draws += self.chart.draws;
+        // (`to` holds the view, and looking needs the view's eyes)
+        let picture = to.one.clone();
+        let looks = v.eyes.look(d, &mut e, &picture);
+        let to = v.target.as_ref().unwrap();
         {
             let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("film"), timestamp_writes: mark(None, Some(5)), color_attachments: &[Some(onto(view, fresh))], ..Default::default() });
             within(&mut r, pane);
@@ -592,9 +603,11 @@ impl Scene {
         }
         if let Some(t) = &mut v.timer { t.close(&mut e, first) }
         g.queue.submit([e.finish()]);
+        if looks { v.eyes.listen() }
         if let Some(t) = &mut v.timer { t.send() }
         // (a page does this by itself)
         let _ = d.poll(wgpu::PollType::Poll);
+        self.kit.opened = 1.0;
     }
     /// rain and snow; how many triangles, and draws
     fn falls(own: &(wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroupLayout), group: &wgpu::BindGroup, g: &Gpu, w: &Weather, r: &mut wgpu::RenderPass) -> [u32; 2] {

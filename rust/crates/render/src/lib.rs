@@ -5,6 +5,7 @@ mod bolt;
 mod chart;
 mod clouds;
 mod data;
+mod eyes;
 mod grove;
 mod kit;
 mod lights;

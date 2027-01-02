@@ -49,6 +49,7 @@ on opens beside them (on a phone, in place of them):
   light aircraft, military types and helicopters have their own shape; others get one of their size.
 - **Graphics**: detail, reflections, smooth edges, style, hill height and trees, and **Upkeep**: how well
   every place is kept, from *Idyllic* through *Lived-in* and *Worn* to *Neglected*, or as each world has it.
+  The picture opens in the dark, as eyes do: a tunnel is dim at first and then readable, and coming out is bright for a moment before they close again.
 - **Layers**: show or hide each part of the world.
 - **Sound**: mute, and the volume of everything, of the engine, of all effects, and of each kind of them: surroundings, weather, tyres and vehicles, weapons, menus.
 - **Controls**: the keys and buttons (below).
