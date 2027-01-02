@@ -76,14 +76,18 @@ def gather(man: dict, site_dir: Path, frame, web: Path) -> tuple[list[Line], lis
 
     ground = _Ground(site_dir, frame)
     osm = site_dir / "osm.geojson"
-    features = json.loads(osm.read_text())["features"] if osm.exists() else []
+    from .osmjson import iter_features
+
+    def features():
+        return iter_features(osm) if osm.exists() else iter(())
+
     roads = sorted(_roads(man, web), key=lambda r: r.id)
-    said = _spans_of(roads, features, frame)
+    said = _spans_of(roads, features(), frame)
     index = {r.id: i for i, r in enumerate(roads)}
     en = np.vstack([r.c[:, :2] for r in roads]) if roads else np.zeros((0, 2))
     earth = ground.at("earth", en)
     lines, k = [], 0
-    wet = _water(features, frame)
+    wet = _water(features(), frame)
     for i, r in enumerate(roads):
         n = len(r.cum)
         e = earth[k : k + n]
@@ -136,7 +140,7 @@ def gather(man: dict, site_dir: Path, frame, web: Path) -> tuple[list[Line], lis
         crossings.append(Crossing(i, float(u), o, float(v), math.sqrt(max(0.0, 1 - along * along))))
     rail_of: dict[int, dict] = {}
     ways, box = [], man.get("bbox")
-    for f in features:
+    for f in features():
         t, g = f["properties"], f["geometry"]
         if g["type"] != "LineString" or not t.get("railway") or t["railway"] in NO_RAIL or t.get("highway") or len(g["coordinates"]) < 2 or t.get("tunnel") not in (None, "no"):
             continue

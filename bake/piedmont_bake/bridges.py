@@ -156,7 +156,7 @@ class Bridges:
         from shapely import STRtree
         from shapely.geometry import LineString
 
-        self.dir, self.ways = Path(site_dir), []
+        self.dir, self.ways, self.layers = Path(site_dir), [], []
         from .osmjson import iter_features
 
         p = self.dir / "osm.geojson"
@@ -165,6 +165,10 @@ class Bridges:
             if t.get("highway") and t.get("bridge") and t["bridge"] not in NOT_A_DECK and g["type"] == "LineString" and len(g["coordinates"]) > 1:
                 x, y = frame.from_wgs(*np.asarray(g["coordinates"], float)[:, :2].T)
                 self.ways.append(LineString(np.column_stack([x, y])))
+                try:
+                    self.layers.append(int(float(t.get("layer") or 0)))
+                except (TypeError, ValueError):
+                    self.layers.append(0)
         self.tree = STRtree(self.ways)
         self.src = None
         for name in ("lidar/dsm.vrt", "lidar/dsm.tif"):
@@ -195,6 +199,17 @@ class Bridges:
             else:
                 merged.append([a, b])
         return [(a, b) for a, b in merged if b - a > 2]
+
+    def layer_of(self, line, a: float, b: float) -> int:
+        """The highest OSM layer of a bridge way this span is on. 0 when the map does not say it is above."""
+        from shapely.geometry import Point
+
+        mid = line.interpolate((a + b) / 2)
+        best = 0
+        for i in self.tree.query(mid.buffer(ON_LINE_M), predicate="intersects"):
+            if self.ways[i].distance(Point(mid)) <= ON_LINE_M:
+                best = max(best, self.layers[i])
+        return best
 
     def surface(self, xy, normal):
         """The measured surface under each point: the middle of five readings across the lane."""
@@ -269,6 +284,10 @@ class Bridges:
                     deck = earth + 5.5
                 elif stand >= 3.0:
                     deck = z[on].copy()
+                elif self.layer_of(line, a, b) >= 1:
+                    # The map says this span is above something, and the profile was put back on the earth.
+                    # A line between the ends would leave it there, under whatever it crosses.
+                    deck = earth + 5.5
                 else:
                     deck = deck_heights(s[on], before, after, reading)
             else:

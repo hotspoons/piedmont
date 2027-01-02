@@ -96,6 +96,10 @@ def test_without_a_surface_a_real_deck_stays_and_a_held_fill_does_not(tmp_path):
     assert np.median(kept[(s >= 20) & (s <= 50)]) == pytest.approx(19.0, abs=0.2)
     lowered, _ = b.lift(line, s, np.where((s >= 20) & (s <= 50), 40.0, 10.0))
     assert np.median(lowered[(s >= 20) & (s <= 50)]) == pytest.approx(15.5, abs=0.2)
+    # a span the map puts above something, whose profile was put back on the earth, is a deck again
+    (tmp_path / "osm.geojson").write_text(json.dumps({"features": [{"properties": {"highway": "primary", "bridge": "yes", "layer": "1"}, "geometry": {"type": "LineString", "coordinates": [[20, 10], [50, 10]]}}]}))
+    above, _ = Bridges(tmp_path, Flat()).lift(line, s, np.full(len(s), 10.0))
+    assert np.median(above[(s >= 20) & (s <= 50)]) == pytest.approx(15.5, abs=0.2)
 
 
 def test_its_own_deck_does_not_cross_over_it():

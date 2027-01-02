@@ -163,12 +163,26 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
     web = Path(web or site_dir / "web")
     man = json.loads((web / "manifest.json").read_text())
     if not man.get("branches") and (man.get("vt") or {}).get("dir"):
-        from . import export
-
-        man["branches"] = export._load_tiled(web, man["vt"]).get("branches") or []
+        seen, branches = set(), []
+        vt = man["vt"]
+        d = web / vt.get("dir", "vt/0")
+        for c in vt.get("cells") or []:
+            f = d / f"{c['x']}_{c['y']}.json"
+            if not f.exists():
+                continue
+            for b in json.loads(f.read_text()).get("branches") or []:
+                key = b.get("id") or id(b)
+                if key in seen:
+                    continue
+                seen.add(key)
+                branches.append(b)
+        man["branches"] = branches
     frame, ground = site_frame(site_dir), _Ground(site_dir, site_frame(site_dir))
     osm = site_dir / "osm.geojson"
-    features = json.loads(osm.read_text())["features"] if osm.exists() else []
+    from .osmjson import iter_features
+
+    def features():
+        return iter_features(osm) if osm.exists() else iter(())
     roads = sorted(_roads(man, web), key=lambda r: r.id)
     for r in roads:  # heights are there for all but a point or two
         z = r.c[:, 2]
@@ -184,7 +198,7 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
         for q in lifts.get(r.id, []):
             on = (r.cum >= q[0, 0]) & (r.cum <= q[-1, 0])
             r.c[on, 2] = np.interp(r.cum[on], q[:, 0], q[:, 1])
-    said, index = _spans_of(roads, features, frame), {r.id: k for k, r in enumerate(roads)}
+    said, index = _spans_of(roads, features(), frame), {r.id: k for k, r in enumerate(roads)}
     for q in recs:  # what the records know and the ways do not (a bridge made of several)
         i = index.get(q.get("road"))
         if i is not None:
@@ -234,7 +248,7 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
         if bad:
             put(bad[0], p.x, p.y, (r.id, o.id), bad[1])
     rails = []
-    for f in features:
+    for f in features():
         t, g = f["properties"], f["geometry"]
         if g["type"] == "LineString" and t.get("railway") and t["railway"] not in NO_RAIL and not t.get("highway") and len(g["coordinates"]) > 1:
             rails.append((LineString(_enu(frame, g["coordinates"])), t))

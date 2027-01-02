@@ -217,12 +217,22 @@ class _Road:
 
 
 def _roads(man: dict, web: Path) -> list[_Road]:
-    from . import export
-
     vt = man.get("vt") or {}
     br = list(man.get("branches") or [])
     if not br and vt.get("dir"):
-        br = export._load_tiled(web, vt).get("branches") or []
+        # Only the roads. Loading every tiled array of a Beltway map is the buildings and the furniture as well, and that does not fit.
+        seen, br = set(), []
+        d = Path(web) / vt.get("dir", "vt/0")
+        for c in vt.get("cells") or []:
+            f = d / f"{c['x']}_{c['y']}.json"
+            if not f.exists():
+                continue
+            for b in json.loads(f.read_text()).get("branches") or []:
+                key = b.get("id") or id(b)
+                if key in seen:
+                    continue
+                seen.add(key)
+                br.append(b)
     out = []
     sp = man.get("spine") or {}
     if len(sp.get("coords") or []) > 1:
