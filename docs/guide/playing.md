@@ -56,7 +56,8 @@ on opens beside them (on a phone, in place of them):
   the **Developer view**.
 - **Tuning panel** (F6): every live setting of the renderer and the simulation, for when you want
   to tinker. Its search box finds a setting by its name or what it does, **Changed** shows only what
-  you have moved, and each setting, section or tab can be put back.
+  you have moved, and each setting, section or tab can be put back. Lengths and speeds follow
+  **Screen → Units**: feet and mph, or meters and km/h.
   The *display* section has the camera's tone curve and bloom (`TONEMAP`, `EXPOSURE`, `BLOOM`)
   and the haze (`AERIAL_FOG`); the *weather* section the standing water after rain (`PUDDLES`,
   `PUDDLE_DRY_RATE`) and its reflections (`SSR`); the *buildings* section the rooms and night

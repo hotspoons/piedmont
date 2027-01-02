@@ -40,14 +40,79 @@ pub struct Tuner {
     under: Values,
     /// what is to be as it came
     undone: Vec<String>, run: u32, /** the bar the mouse has */ bar: Option<(usize, usize)>, /** a pad's button that did something is still down */ rests: bool,
+    /// the game's units: metres and km/h, or feet and mph
+    pub metric: bool,
 }
 fn key(id: &str, r: &Row) -> String { format!("{id}.{}", r.key) }
 fn same(a: f64, b: f64) -> bool { (a - b).abs() <= 1e-6 * a.abs().max(b.abs()).max(1e-3) }
+const FT: f64 = 3.280_84;
+const MPH: f64 = 2.236_936;
+const MI: f64 = 1.609_344;
+/// a length, a speed, or a rate of them, in the units the game is showing
+fn shown(r: &Row, span: [f64; 3], v: f64, metric: bool) -> (f64, &'static str, f64) {
+    if metric { return (v, r.unit, span[2]) }
+    let far = span[0].abs().max(span[1].abs());
+    match r.unit {
+        "m" if far < 2.0 => (v / 0.0254, "in", span[2] / 0.0254),
+        "m" => (v * FT, "ft", span[2] * FT),
+        "cm" => (v / 2.54, "in", span[2] / 2.54),
+        "m/s" => (v * MPH, "mph", span[2] * MPH),
+        "m/s²" => (v * FT, "ft/s²", span[2] * FT),
+        "/km" => (v * MI, "/mi", span[2] * MI),
+        "per km²" => (v * MI * MI, "per mi²", span[2] * MI * MI),
+        "/m" => (v / FT, "/ft", span[2] / FT),
+        "px/m" => (v / FT, "px/ft", span[2] / FT),
+        _ => (v, r.unit, span[2]),
+    }
+}
+/// help written in metres, feet and the rest when the game is not metric
+fn help_in(help: &str, metric: bool) -> String {
+    if metric { return help.into() }
+    let mut out = String::new();
+    let mut rest = help;
+    while !rest.is_empty() {
+        let used = number_len(rest);
+        if used > 0 {
+            let n: f64 = rest[..used].parse().unwrap_or(0.0);
+            let after = rest[used..].trim_start();
+            if let Some((scale, unit, skip)) = unit_after(after) {
+                let shown = (n * scale * 10.0).round() / 10.0;
+                out.push_str(format!("{shown:.1}").trim_end_matches('0').trim_end_matches('.'));
+                out.push(' ');
+                out.push_str(unit);
+                rest = &after[skip..];
+                continue;
+            }
+        }
+        let ch = rest.chars().next().unwrap();
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+    out.replace("Metres", "Feet").replace("metres", "feet").replace("Meters", "Feet").replace("meters", "feet")
+        .replace("kilometer", "mile").replace("kilometre", "mile").replace("Kilometer", "Mile").replace("Kilometre", "Mile")
+        .replace("centimeter", "inch").replace("centimetre", "inch")
+}
+fn number_len(s: &str) -> usize {
+    let b = s.as_bytes();
+    let mut i = usize::from(b.first() == Some(&b'-'));
+    let start = i;
+    while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') { i += 1 }
+    if i > start && s[..i].parse::<f64>().is_ok() { i } else { 0 }
+}
+fn unit_after(s: &str) -> Option<(f64, &'static str, usize)> {
+    for (word, scale, unit) in [("km/h", 1.0 / MI, "mph"), ("m/s²", FT, "ft/s²"), ("m/s", MPH, "mph"), ("km²", MI * MI, "mi²"), ("km", MI, "mi"), ("cm", 1.0 / 2.54, "in"), ("mm", 1.0 / 25.4, "in"), ("kg", 2.204_62, "lb"), ("m", FT, "ft")] {
+        if let Some(rest) = s.strip_prefix(word) {
+            if rest.chars().next().is_none_or(|c| !c.is_ascii_alphabetic()) { return Some((scale, unit, word.len())) }
+        }
+    }
+    None
+}
 /// as many figures as a step has
-fn number(r: &Row, span: [f64; 3], v: f64) -> String {
+fn number(r: &Row, span: [f64; 3], v: f64, metric: bool) -> String {
     if r.switch() { return if v > 0.5 { "on" } else { "off" }.into() }
-    let n = (0..5).find(|n| { let s = span[2] * 10f64.powi(*n); (s - s.round()).abs() < 1e-6 }).unwrap_or(5) as usize;
-    format!("{v:.n$} {}", r.unit).trim_end().into()
+    let (v, unit, step) = shown(r, span, v, metric);
+    let n = if !metric && unit != r.unit { if step >= 1.0 { 0 } else if step >= 0.1 { 1 } else { 2 } } else { (0..5).find(|n| { let s = step * 10f64.powi(*n); (s - s.round()).abs() < 1e-6 }).unwrap_or(5) as usize };
+    format!("{v:.n$} {unit}").trim_end().into()
 }
 impl Tuner {
     /// Once a picture, before it: `all` calls what it is given with every owner there is. What was moved is so again even when its owner is a new one: another map, another car.
@@ -257,15 +322,15 @@ impl Tuner {
                 let s = &self.shelves[i];
                 let (r, v, span) = (&s.rows[k], s.now[k], s.span[k]);
                 let [least, most, _] = span;
-                style::Item { moved: t.moved.contains_key(&key(s.id, r)), ..row(r.name, if r.switch() { Kind::Switch(v > 0.5) } else { Kind::Slide { part: ((v - least) / (most - least)) as f32, says: number(r, span, v) } }) }
+                style::Item { moved: t.moved.contains_key(&key(s.id, r)), ..row(r.name, if r.switch() { Kind::Switch(v > 0.5) } else { Kind::Slide { part: ((v - least) / (most - least)) as f32, says: number(r, span, v, self.metric) } }) }
             }
-            Item::Say(i, k) => row(&self.shelves[i].says[k], Kind::Info(String::new())),
+            Item::Say(i, k) => row(&help_in(&self.shelves[i].says[k], self.metric), Kind::Info(String::new())),
         }).collect();
         let help = match items[self.at.min(items.len() - 1)] {
             Item::Find => [if self.typing { "Type part of a name. Enter: done. Escape: clear." } else { "Enter or /: type to search. Left: clear." }.to_string(), String::new()], Item::Only => ["All settings, or only those you changed.".into(), String::new()],
             Item::Load => ["Left and right: pick one. Enter or A: load it.".to_string(), String::new()], Item::Keep => ["Saves it under the next free number.".into(), String::new()], Item::Forget => ["Your current changes stay.".into(), String::new()], Item::Clear => ["Saved presets are kept.".into(), String::new()],
             Item::Shelf(_) | Item::Say(..) => ["Enter or A: open or close".into(), String::new()], Item::Set(_) => ["Left and right: pick one. Enter or A: apply it to this group.".into(), String::new()],
-            Item::Row(i, k) => { let (s, r) = (&self.shelves[i], &self.shelves[i].rows[k]); let span = s.span[k]; [r.help.into(), if r.switch() { format!("Default: {}", number(r, span, s.base[k])) } else { format!("{} to {}, default {}. Enter or A: reset", number(r, span, span[0]), number(r, span, span[1]), number(r, span, s.base[k])) }] }
+            Item::Row(i, k) => { let (s, r) = (&self.shelves[i], &self.shelves[i].rows[k]); let span = s.span[k]; [help_in(r.help, self.metric), if r.switch() { format!("Default: {}", number(r, span, s.base[k], self.metric)) } else { format!("{} to {}, default {}. Enter or A: reset", number(r, span, span[0], self.metric), number(r, span, span[1], self.metric), number(r, span, s.base[k], self.metric)) }] }
         };
         (place, Sheet { title: "Tuning panel".into(), value: if t.moved.is_empty() { "Defaults".into() } else { many(t.moved.len()) }, rows, on: self.at.checked_sub(over).filter(|i| *i < room), over, all: items.len(), help })
     }
@@ -424,5 +489,24 @@ mod tests {
         assert!(ids.contains(&"handling"), "{ids:?}");
         let n = ids.len(); ids.sort_unstable(); ids.dedup();
         assert_eq!(ids.len(), n);
+    }
+    #[test]
+    fn the_panel_shows_the_game_units() {
+        let look = Row { key: "ahead", name: "Look ahead", unit: "m", range: [0.0, 25.0, 0.5], base: 6.0, help: "How far in front of the car the camera aims.", scene: "drive" };
+        let short = Row { key: "suspensionRest", name: "Suspension length", unit: "m", range: [0.05, 1.2, 0.01], base: 0.3, help: "Length with no weight on it.", scene: "drive" };
+        let speed = Row { key: "topSpeed", name: "Rev limit speed", unit: "m/s", range: [5.0, 200.0, 1.0], base: 40.0, help: "", scene: "drive" };
+        assert_eq!(number(&look, look.range, 6.0, false), "20 ft");
+        assert_eq!(number(&look, look.range, 6.0, true), "6.0 m");
+        assert_eq!(number(&short, short.range, 0.3, false), "11.8 in");
+        assert_eq!(number(&speed, speed.range, 40.0, false), "89 mph");
+        assert_eq!(help_in("Metres above sea level. Never more than 35 cm. A car of 1500 kg.", false), "Feet above sea level. Never more than 13.8 in. A car of 3306.9 lb.");
+        assert_eq!(help_in("Metres above sea level.", true), "Metres above sea level.");
+        let (mut w, mut m, mut sun) = (World::default(), Menu::new(Settings::default(), true), Sun::default());
+        m.key(&mut w, "F6", false);
+        picture(&mut m, &mut w, &mut sun);
+        assert!(!m.tuner.metric);
+        m.now.metric = true;
+        picture(&mut m, &mut w, &mut sun);
+        assert!(m.tuner.metric);
     }
 }

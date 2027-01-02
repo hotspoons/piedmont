@@ -314,6 +314,7 @@ impl Menu {
         if self.now.reflects != 2 { let m = under.entry("water.mirror".into()).or_insert(2.0); *m = m.min(self.now.reflects as f64) }
         under.extend(self.turned.iter().map(|(k, v)| (k.clone(), *v)));
         self.tuner.lay_under(under);
+        self.tuner.metric = self.now.metric;
         self.tuner.turn(&self.now.tuning, all)
     }
     /// Once a picture: how long the last one took. The governor takes from what is drawn, or gives it back, but not from what somebody turned themselves.
