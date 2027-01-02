@@ -61,9 +61,12 @@ pub fn panels(p: &mut Pen, a: &Atlas, w: &World, marks: &[Mark]) -> Vec<Button> 
     let edge = Some((2.0 * u, rgba(0x1b1f22, 0.9)));
     if let Some(s) = &w.site { p.turned(&crate::menu::called(&s.name), e, e + 14.0 * u, 24.0 * u, 0.0, Side::Left, rgba(PALE, 1.0), edge) }
     let you = super::place(w).0;
+    let here = a.squares.town(you.at);
+    if let Some(city) = &here { p.turned(city, e, e + 36.0 * u, 14.0 * u, 0.0, Side::Left, rgba(PALE, 1.0), edge) }
     let rows = std::iter::once(("You", you.at, None)).chain(marks.iter().filter(|m| !m.label.is_empty() && !matches!(m.kind, Kind::Stunt | Kind::Air)).take(9).map(|m| (m.label.as_str(), m.at, Some((m.kind, m.icon)))));
+    let top = if here.is_some() { 56.0 } else { 38.0 };
     if !narrow { for (i, (s, at, kind)) in rows.enumerate() {
-        let (x, y) = (e - 8.0 * u, e + 38.0 * u + i as f64 * 31.0 * u);
+        let (x, y) = (e - 8.0 * u, e + top * u + i as f64 * 31.0 * u);
         let s: String = s.chars().take(34).collect();
         button(p, &mut out, [x, y, Pen::wide(&s, 14.0 * u) + 42.0 * u, 30.0 * u], Act::See(at));
         let (cx, cy) = (x + 16.0 * u, y + 15.0 * u);
@@ -148,6 +151,7 @@ pub fn panels(p: &mut Pen, a: &Atlas, w: &World, marks: &[Mark]) -> Vec<Button> 
     if let Some(g) = a.goal {
         let far = far_text((g[0] - you.at[0]).hypot(g[1] - you.at[1]), w.wishes.metric);
         let s = match &a.guide.follow { Some(f) => format!("{} by road", far_text(f.left(), w.wishes.metric)), None if a.guide.none => format!("{far} away, no road goes there"), None => format!("{far} away") };
+        let s = a.squares.town(g).map_or(s.clone(), |city| format!("{city} · {s}"));
         let (t, go, no) = (Pen::wide(&s, 14.0 * u), if a.teleport { Pen::wide("Teleport", 13.0 * u) + 24.0 * u } else { 0.0 }, Pen::wide("Remove", 13.0 * u) + 24.0 * u);
         let w_ = 38.0 * u + t + 14.0 * u + go + no + 6.0 * u;
         let x = (wide - w_) / 2.0;

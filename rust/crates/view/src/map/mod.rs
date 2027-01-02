@@ -390,7 +390,12 @@ impl Atlas {
         for kept in [false, true] { v.extend(w.left.iter().filter(|l| l.kept == kept).map(|l| Mark { at: [l.stood.at[0], -l.stood.at[2]], kind: Kind::Yours, icon: crate::ways::left(l), label: l.name().into(), held: false })) }
         if let Some(s) = w.races().filter(|s| s.phase == Phase::Idle && !w.race_rests()) { v.extend(s.courses.iter().filter_map(|c| Some(Mark { at: c.entry?.at, kind: Kind::Thing, icon: "", label: c.name.clone(), held: false }))) }
         v.extend(w.goal().iter().map(|(at, what)| Mark { at: [at[0], -at[1]], kind: Kind::Goal, icon: "", label: what.clone(), held: true }));
-        v.extend(self.goal.map(|at| Mark { at, kind: Kind::Own, icon: "", label: self.found.as_ref().filter(|f| f.0 == at).map_or(String::new(), |f| f.1.clone()), held: true }));
+        v.extend(self.goal.map(|at| {
+            let found = self.found.as_ref().filter(|f| f.0 == at).map(|f| f.1.as_str());
+            let city = self.squares.town(at);
+            let label = match (found, city.as_deref()) { (Some(n), Some(c)) if n != c => format!("{n} · {c}"), (Some(n), _) => n.into(), (None, Some(c)) => c.into(), _ => String::new() };
+            Mark { at, kind: Kind::Own, icon: "", label, held: true }
+        }));
         v.extend(crate::aircraft::marks(w).into_iter().map(|(icon, label, at)| Mark { at, kind: Kind::Air, icon, label: label.into(), held: false }));
         // (those the picture may reach: a large map has very many)
         let l = &self.view;

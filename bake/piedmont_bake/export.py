@@ -2768,6 +2768,13 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         roadgraph.bake(site_dir, web)
     except Exception as exc:
         print(f"  routes  SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
+    # the cities and towns the map view names (places.py)
+    try:
+        from . import places
+
+        places.bake(site_dir, web, site_dir.parent.parent / "cache")
+    except Exception as exc:
+        print(f"  places  SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
     # its nights and its seasons, measured from orbit (measured.py): asked once a place, and optional
     from . import measured
 

@@ -1009,6 +1009,19 @@ def cmd_bridges(a: argparse.Namespace) -> None:
         bridgedoc.bake(d, out=Path(a.out) / d.name / "web" if a.out else None)
 
 
+def cmd_places(a: argparse.Namespace) -> None:
+    """Write the cities and towns of a baked map (web/places.json), without baking again."""
+    from . import places
+
+    maps = sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]
+    maps = [d for d in maps if (d / "web" / "manifest.json").exists()]
+    if not maps:
+        raise SystemExit(f"no baked map {a.slug}")
+    for d in maps:
+        print(d.name, flush=True)
+        places.bake(d, cache=CACHE)
+
+
 def cmd_routes(a: argparse.Namespace) -> None:
     """All roads as one graph to find a way over, for maps already baked: writes web/roadgraph.bin (or --out DIR/<slug>/web/) and nothing else."""
     from . import roadgraph
@@ -1158,6 +1171,9 @@ def main() -> None:
     sr = sub.add_parser("stunts", help="write the list of all stunts the engine puts up on a baked map by rule (web/stunts-by-rule.json), without baking again")
     sr.add_argument("slug", help="a map, or all")
     sr.set_defaults(fn=cmd_stunts)
+    pl = sub.add_parser("places", help="write the cities and towns of a baked map (web/places.json), without baking again")
+    pl.add_argument("slug", nargs="?", default="all")
+    pl.set_defaults(fn=cmd_places)
     rg = sub.add_parser("routes", help="write all roads of a baked map as one graph to find a way over (web/roadgraph.bin), without baking again")
     rg.add_argument("slug", nargs="?", default="all")
     rg.add_argument("--out", help="write to DIR/<slug>/web/ instead of the map's own web/")

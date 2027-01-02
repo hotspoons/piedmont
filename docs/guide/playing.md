@@ -166,6 +166,7 @@ still while it is up.
 
 The map does not stop at its edge: you can move well past it, and zoom all the way in anywhere.
 
+The map names the city and the state of where you are, and of a mark you drop.
 A mark of your own is where the way leads until you get there or remove it. **Move there** on its card
 puts you on the nearest road to it, and so does a long press on any place of the map, with whatever you are in; a ring
 fills while you hold. On the water, or where no road is near, you come down on the spot itself, and what was flying goes
@@ -175,7 +176,7 @@ found for.
 **On screen** there is little on purpose. The strip over the map is the job in hand: which way, what, how
 far. It opens into the whole list for a few seconds when something changes, and with O or a click. Health
 and breath show on the map's edge while they are not full, or in a fight. The street's name shows when it
-changes; height and heading show in the air. The menu button goes while you use the keys or a gamepad, and
+changes, and not when the map has no name for it; height and heading show in the air. The menu button goes while you use the keys or a gamepad, and
 comes back when you move the mouse.
 
 ## Ways of getting about

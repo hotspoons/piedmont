@@ -30,7 +30,21 @@ const BROAD: u64 = 253;
 const SEA: u64 = 255;
 fn key(kind: u64, x: i32, y: i32) -> u64 { const M: u32 = 0x0fff_ffff; kind << 56 | u64::from(x as u32 & M) << 28 | u64::from(y as u32 & M) }
 
-pub enum Made { /** what it is made of did not come */ Nothing(String), Index(Box<Result<Index, String>>), Shapes(Vec<u8>), Cell(u64, Option<Box<Cell>>), /** its file did not come */ Lost(u64), /** it was out of sight before it was made */ Left(u64), Graph(Option<Arc<Graph>>), Way(Ask, Option<Route>), Races(Option<serde_json::Value>), /** or the file that did not come */ Names(Result<Vec<Named>, String>) }
+pub enum Made { /** what it is made of did not come */ Nothing(String), Index(Box<Result<Index, String>>), Shapes(Vec<u8>), Cell(u64, Option<Box<Cell>>), /** its file did not come */ Lost(u64), /** it was out of sight before it was made */ Left(u64), Graph(Option<Arc<Graph>>), Way(Ask, Option<Route>), Races(Option<serde_json::Value>), /** or the file that did not come */ Names(Result<Vec<Named>, String>), /** the cities and towns, or none */ Towns(Vec<Town>) }
+/// a city or town of the map: metres east and north, and how readily it is chosen
+#[derive(Clone, Debug)]
+pub struct Town { pub name: String, pub state: String, pub rank: u8, pub at: [f64; 2] }
+/// the city and state of a place, as "Arlington, VA"
+pub fn town_at(towns: &[Town], at: [f64; 2]) -> Option<String> {
+    let near = |least: u8| towns.iter().filter(|t| t.rank >= least).min_by(|a, b| (a.at[0] - at[0]).hypot(a.at[1] - at[1]).total_cmp(&(b.at[0] - at[0]).hypot(b.at[1] - at[1])));
+    let t = near(4).filter(|t| (t.at[0] - at[0]).hypot(t.at[1] - at[1]) < 25_000.0).or_else(|| near(3).filter(|t| (t.at[0] - at[0]).hypot(t.at[1] - at[1]) < 12_000.0)).or_else(|| near(0).filter(|t| (t.at[0] - at[0]).hypot(t.at[1] - at[1]) < 8_000.0))?;
+    Some(if t.state.is_empty() { t.name.clone() } else { format!("{}, {}", t.name, t.state) })
+}
+/// what `places.json` holds; a map without one has no towns
+pub fn towns_of(bytes: &[u8]) -> Vec<Town> {
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(bytes) else { return vec![] };
+    v["towns"].as_array().into_iter().flatten().filter_map(|t| Some(Town { name: t["name"].as_str()?.into(), state: t["state"].as_str().unwrap_or("").into(), rank: t["rank"].as_u64().unwrap_or(0) as u8, at: [t["at"][0].as_f64()?, t["at"][1].as_f64()?] })).collect()
+}
 struct Held { cell: Cell, used: u64 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage { New, Asked, Ready }
@@ -61,6 +75,8 @@ pub struct Squares {
     streets: bool,
     /// a file with names never came
     pub part: bool, /** how often the roads' file did not come */ roadless: usize,
+    /// the cities and towns, once their file has come
+    pub towns: Vec<Town>, towns_asked: bool,
 }
 fn meets(a: Box4, b: Box4) -> bool { a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1] }
 fn inside(b: Box4, p: [f64; 2]) -> bool { p[0] >= b[0] && p[0] < b[2] && p[1] >= b[1] && p[1] < b[3] }
@@ -82,7 +98,9 @@ fn choose(levels: &[Level], b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -
 }
 
 impl Squares {
-    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashMap::new(), shown: vec![], wet: vec![], turn: 0, sought_for: (0, vec![]), drawn: vec![], anew: None, fails: 0, bare: false, lost: HashMap::new(), graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: vec![], naming: 0, about: vec![], named: HashMap::new(), streets: false, part: false, roadless: 0 } }
+    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashMap::new(), shown: vec![], wet: vec![], turn: 0, sought_for: (0, vec![]), drawn: vec![], anew: None, fails: 0, bare: false, lost: HashMap::new(), graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: vec![], naming: 0, about: vec![], named: HashMap::new(), streets: false, part: false, roadless: 0, towns: vec![], towns_asked: false } }
+    /// the city and state of a place on this map
+    pub fn town(&self, at: [f64; 2]) -> Option<String> { town_at(&self.towns, at) }
     /// is anything still to come for the last picture
     pub fn waiting(&self) -> bool { self.stage == Stage::Asked && self.why.is_none() || !self.asked.is_empty() || self.seeking }
     /// is anything being made, for a picture or not
@@ -162,7 +180,10 @@ impl Squares {
         self.files.want(Work::new(None, move |_| async move { doing("way"); Made::Way(a, look(g, a).await) }).first())
     }
     /// asks for what the map is made of
-    fn begin(&mut self) { self.files.want(Work::new(Some("manifest.json".into()), |b| async move { doing("map"); match b { Ok(b) => Made::Index(Box::new(index::read(&b).await)), Err(e) => Made::Nothing(e) } })) }
+    fn begin(&mut self) {
+        self.files.want(Work::new(Some("manifest.json".into()), |b| async move { doing("map"); match b { Ok(b) => Made::Index(Box::new(index::read(&b).await)), Err(e) => Made::Nothing(e) } }));
+        if !std::mem::replace(&mut self.towns_asked, true) { self.files.want(Work::new(Some("places.json".into()), |b| async move { doing("map"); Made::Towns(b.ok().map(|b| towns_of(&b)).unwrap_or_default()) })) }
+    }
     /// asks for what every picture of the map needs, and takes in what has come
     fn take(&mut self, g: &Gpu, s: &mut Scene, wait: bool) {
         if self.stage == Stage::New {
@@ -175,6 +196,7 @@ impl Squares {
         for i in 0..TAKEN {
             let Some(m) = self.files.arrived(wait && i == 0 && self.waiting()) else { break };
             match m {
+                Made::Towns(v) => self.towns = v,
                 Made::Names(v) => self.spelt(v),
                 Made::Races(r) => (self.races, self.racing) = (r, false),
                 Made::Graph(g) => self.graph = Some(g),
@@ -416,5 +438,13 @@ mod tests {
         s.turn = 60;
         s.fetch(&l, key(0, 0, 0), (0, 0), 1e6);
         assert_eq!(s.asked.len(), 1);
+    }
+    #[test]
+    fn a_place_is_named_by_the_city_and_the_state() {
+        let towns = towns_of(br#"{"towns":[{"name":"Washington","state":"DC","rank":5,"at":[0.0,0.0]},{"name":"Arlington","state":"VA","rank":5,"at":[-4000.0,-2000.0]},{"name":"Capitol Hill","state":"DC","rank":2,"at":[3000.0,-2000.0]}]}"#);
+        assert_eq!(town_at(&towns, [200.0, -100.0]).as_deref(), Some("Washington, DC"));
+        assert_eq!(town_at(&towns, [-4200.0, -1800.0]).as_deref(), Some("Arlington, VA"));
+        assert_eq!(town_at(&towns, [80_000.0, 0.0]), None);
+        assert!(towns_of(b"not json").is_empty());
     }
 }

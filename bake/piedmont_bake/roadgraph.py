@@ -155,7 +155,9 @@ def _sources(site_dir: Path, frame) -> tuple[dict, list]:
     sp = json.loads(sp_p.read_text())
     ways: dict[int, tuple] = {}
     if gj.exists():
-        for f in json.loads(gj.read_text())["features"]:
+        from .osmjson import iter_features
+
+        for f in iter_features(gj):
             p, g = f["properties"], f["geometry"]
             if p.get("highway") and g["type"] == "LineString" and p.get("osm_id") and len(g["coordinates"]) > 1:
                 ways[p["osm_id"]] = (g["coordinates"], p)
