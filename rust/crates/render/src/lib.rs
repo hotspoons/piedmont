@@ -27,7 +27,7 @@ pub use air::{Airframe, Flown, Rivet, Traffic};
 pub use chart::{Chart, Ink, Look, Mesh, Patch, Sheet, Stroke, RUNS};
 pub use clouds::STORM;
 pub use data::{Band, Night, Star};
-pub use data::{Foot, Wash, Washes, Part, far_cut, far_idx, far_rim, way, Block, Bud, Clouds, Corner, Eye, Form, Grown, House, Lamp, Level, Light, Noise, Photo, Piece, Plant, Point, Puff, Veil, Letters, Rect, Shapes, Sky, Sprig, Storm, Stuff, Thing, Tree, Wave, Way, Weather, Shore, Swell, DARK, OFF, QUADS, ROUND};
+pub use data::{Foot, Wash, Washes, Part, far_cut, far_idx, far_rim, way, Block, Bud, Clouds, Corner, Eye, Form, Grown, House, Lamp, Level, Light, Line, Noise, Photo, Piece, Plant, Point, Puff, Veil, Letters, Rect, Shapes, Sky, Sprig, Storm, Stuff, Thing, Tree, Wave, Way, Weather, Shore, Swell, DARK, OFF, QUADS, ROUND};
 pub use portrait::{Floor, Sitter, CELLS};
 pub use round::{Sees, Wet};
 /// how many piers the water goes round

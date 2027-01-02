@@ -47,7 +47,7 @@ impl Lawn {
         let eye = Eye { eye: [0.0, 4.0, 12.0], at: [0.0, 1.0, 0.0], up: [0.0, 1.0, 0.0], fov: 50.0 };
         let eye = self.eye.unwrap_or(eye);
         let t = self.g.canvas(SIZE);
-        self.s.draw(&self.g, &Shot { eye, sky: &self.sky, clouds: None, weather: Weather::default(), still: self.still, blocks: &[block], things: &[], puffs: &self.puffs, veils: &[], built: (0, &[]), lamps: &self.lamps, own: (0, 0.0), rects: &[], letters: None, seconds: self.when[0], sea, swell: &Default::default(), dry: &self.dry, holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), SIZE);
+        self.s.draw(&self.g, &Shot { eye, sky: &self.sky, clouds: None, weather: Weather::default(), still: self.still, blocks: &[block], things: &[], puffs: &self.puffs, veils: &[], built: (0, &[]), lamps: &self.lamps, own: (0, 0.0), rects: &[], letters: None, seconds: self.when[0], sea, swell: &Default::default(), dry: &self.dry, holes: None, lines: &[], ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), SIZE);
         self.when[0] += self.when[1];
         let c = self.g.copy(&t, |_| ());
         self.g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
@@ -476,7 +476,7 @@ fn a_pane_shows_what_a_whole_surface_does() {
         let block = Block { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0], tint: [0.8, 0.1, 0.1, 1.0] };
         let eye = Eye { eye: [0.0, 4.0, 12.0], at: [0.0, 1.0, 0.0], up: [0.0, 1.0, 0.0], fov: 50.0 };
         let (t, mut v) = (l.g.canvas(whole), l.s.view(&l.g));
-        let shot = Shot { eye, sky: &l.sky, clouds: None, weather: Weather::default(), still: true, blocks: &[block], things: &[], puffs: &[], veils: &[], built: (0, &[]), lamps: &[], own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea: None, swell: &Default::default(), dry: &[], holes: None, ground: &|_, _| Some(0.0) };
+        let shot = Shot { eye, sky: &l.sky, clouds: None, weather: Weather::default(), still: true, blocks: &[block], things: &[], puffs: &[], veils: &[], built: (0, &[]), lamps: &[], own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea: None, swell: &Default::default(), dry: &[], holes: None, lines: &[], ground: &|_, _| Some(0.0) };
         l.s.draw_in(&l.g, &mut v, &shot, &t.create_view(&Default::default()), Pane { origin, size: SIZE }, true);
         assert!(l.s.tracer.is_some(), "rays did not draw it: {:?}", l.s.refused);
         let c = l.g.copy(&t, |_| ());

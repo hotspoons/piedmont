@@ -26,6 +26,22 @@ pub fn groups(l: Layer) -> InteractionGroups {
 /// what a wheel, a foot or a falling thing stands on
 pub fn ground_query() -> InteractionGroups { InteractionGroups::new(Group::from_bits_truncate(0xffff), Group::from_bits_truncate(1 | 2 | 4 | 1 << TRACK), InteractionTestMode::And) }
 pub fn only(l: Layer) -> InteractionGroups { InteractionGroups::new(Group::from_bits_truncate(0xffff), Group::from_bits_truncate(1 << l as u32), InteractionTestMode::And) }
+/// what a pointer can hit: the ground, what stands on it, and whoever is there
+pub fn pick_query() -> InteractionGroups {
+    let bits = |b: &[u32]| b.iter().fold(0, |m, b| m | 1 << b);
+    InteractionGroups::new(Group::from_bits_truncate(0xffff), Group::from_bits_truncate(bits(&[Layer::Terrain as u32, Layer::Structure as u32, Layer::Prop as u32, Layer::Vehicle as u32, Layer::Character as u32])), InteractionTestMode::And)
+}
+/// what a collider is, by the layer it was put on
+pub fn kind_of(c: &Collider) -> &'static str {
+    match c.collision_groups().memberships.bits() {
+        b if b == 1 << Layer::Terrain as u32 => "ground",
+        b if b == 1 << Layer::Structure as u32 => "structure",
+        b if b == 1 << Layer::Prop as u32 => "prop",
+        b if b == 1 << Layer::Vehicle as u32 => "vehicle",
+        b if b == 1 << Layer::Character as u32 => "person",
+        _ => "solid",
+    }
+}
 
 /// two things that hit each other hard, and how hard, N·s
 #[derive(Clone, Copy, Debug)]

@@ -97,14 +97,14 @@ Aim, also from the owner: the Rust engine draws every view of the editor, and th
 | The editor needs | It is |
 |---|---|
 | several views from one engine: world, track, vehicle, asset | a view: camera, what is in it, target. An asset view is a world with one `Ask` in it |
-| what is under the pointer | `pick(view, x, y)`: id, maker, part, place, normal |
-| handles, outlines, lines, grids | drawn things of a view, without solids or shadows |
+| what is under the pointer | `pick(view, x, y)`: id, maker, part, place, normal. There today: `World::under` and the page's `pick`, which give place, normal, how far, and what it is (ground, structure, prop, vehicle, person). The id of a maker is still to come |
+| handles, outlines, lines, grids | drawn things of a view, without solids or shadows. There today: `World::lines`, drawn by `line.wgsl` |
 | changes that can be undone | an edit is data: id, what, before, after. The world is the map with its edits on top, and the list is what is saved |
 | to see a change at once | an edit empties the kept answers of the ids and tiles it touches |
 | placing, drawing a track, areas, relief | TypeScript modules made of the four rows above |
 | a maker's own numbers | a maker may give a schema of its options; the inspector is made from that, as is a tuning panel |
 
-The editor stays on the web engine until its views have moved one at a time: asset viewer first (smallest), then vehicle, track, world.
+The editor stays on the web engine until its views have moved one at a time: asset viewer first (smallest), then vehicle, track, world. The Rust page already has a view of a baked map at `/editor.html`.
 
 ## How we know it holds
 
@@ -125,7 +125,7 @@ The editor stays on the web engine until its views have moved one at a time: ass
 | 4. TypeScript, written types, the example house and vehicle | to do |
 | 5. Roads, bridges, ground, water | to do |
 | 6. Shader places | to do |
-| 7. Picking, views, edits; the asset viewer on the Rust engine | to do |
+| 7. Picking, views, edits; the asset viewer on the Rust engine | started: camera pose, pick, overlay lines; `/editor.html` on the Rust page draws a baked map |
 
 From today on, whoever ports a generator writes it as a function from data to data in this sense, even before the table exists: no reach into `World`, `Site` or the GPU from inside it. That costs nothing now and much later.
 

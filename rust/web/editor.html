@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piedmont editor</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #080a0d; color: #eceff3; font: 15px/1.5 "IBM Plex Sans", system-ui, sans-serif; overflow: hidden }
+  canvas { display: block; width: 100vw; height: 100vh; outline: none; touch-action: none }
+  #say { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); box-sizing: border-box; width: max-content; max-width: min(460px, 100vw - 32px); max-height: calc(100vh - 32px); overflow: auto; padding: 18px 26px; border: 1px solid #3d4550; border-radius: 12px; background: #15181cf7; text-align: center; white-space: pre-line; overflow-wrap: anywhere; pointer-events: none }
+  #hit { position: fixed; left: 12px; bottom: 12px; margin: 0; padding: 8px 12px; border-radius: 8px; background: #15181ce0; font: 12px/1.5 ui-monospace, monospace; white-space: pre; pointer-events: none }
+  [hidden] { display: none !important }
+</style>
+<canvas id="view" tabindex="0" aria-label="The world"></canvas>
+<div id="say" role="status">Starting</div>
+<pre id="hit" hidden></pre>
+<script type="module" src="./editor.js"></script>
+</html>

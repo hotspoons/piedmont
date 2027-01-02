@@ -148,6 +148,10 @@ pub struct Puff { pub at: [f32; 3], pub size: f32, pub colour: [f32; 3], pub alp
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Veil { pub at: [f32; 3], pub ink: [f32; 4], pub more: [f32; 4] }
+/// A line over the picture: from one place to another, and its colour with how much of it is there. Handles, outlines, a grid.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line { pub a: [f32; 3], pub b: [f32; 3], pub tint: [f32; 4] }
 
 /// Left, top, width and height in parts of the picture, and a colour with its cover. `uv`: what of the sheet of letters says how much of it there is, left, top, width and height in dots. Where that has no width the first two are its own size in dots, and `shape` is how round its corners are, how wide a line along its edge is (0: it is filled), how soft its edge is, and how much less of its colour there is at its right.
 #[repr(C)]

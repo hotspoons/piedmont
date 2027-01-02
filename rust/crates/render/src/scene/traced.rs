@@ -94,6 +94,8 @@ impl Scene {
             t.trace(g, s, &Seen { frame, samplers, made, clouds: [shaded, picture, far, around], lamps: &self.kit.lamps, flora: self.grove.as_ref().map(crate::grove::Grove::seen), names: [&self.names.1, &self.names.4], fallen: &self.fallen }, &mut v.kept, [&to.many, &to.deep], size)
         };
         self.write(g, s.letters);
+        let n_lines = s.lines.len() as u32;
+        if n_lines > 0 { self.lines.fill(g, s.lines); }
         let (rects, to) = (self.rects.fill(g, s.rects), v.target.as_ref().unwrap());
         let mut e = g.device.create_command_encoder(&Default::default());
         {
@@ -106,6 +108,7 @@ impl Scene {
             // (a wire far off is thinner than a dot, and most rays go past it)
             r.set_pipeline(&self.wire);
             for (b, n) in self.pieces.values().filter(|t| super::in_view(&sight, t.round)).filter_map(|t| t.wires.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.draw(0..6, 0..*n) }
+            if n_lines > 0 { if let Some(b) = &self.lines.0 { r.set_pipeline(&self.line); r.set_vertex_buffer(0, b.slice(..)); r.draw(0..6, 0..n_lines) } }
             self.air.draw(&mut r);
             self.lights.draw(&mut r);
             self.veils.draw(&mut r);

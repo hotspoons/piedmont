@@ -150,7 +150,15 @@ pub struct World {
     pub heaps: mouth::Heaps, /** the player's own */ pub fists: fists::Fists, /** how many stunts there are by rule */ pub stunting: stunts::Often,
     /// what somebody should know, oldest first; whoever has a screen or a terminal empties it
     pub said: Vec<String>,
+    /// lines drawn over the picture, without solids or shadows: handles, outlines, a grid
+    pub lines: Vec<Line>,
 }
+/// a line drawn over the picture: from one place to another, and its colour with how much of it is there
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line { pub a: V, pub b: V, pub tint: [f32; 4] }
+/// what a pointer hit: where, the way the surface looks, how far, and what it is
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit { pub at: V, pub n: V, pub far: f64, pub kind: &'static str }
 /// A thing somebody's code put in the world, drawn as a block: its middle, half sizes and turn, and its colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mark { pub at: V, pub half: V, pub yaw: f64, pub tint: [f32; 3], pub kind: Kind }
@@ -196,7 +204,7 @@ impl Default for World {
         World {
             makers: Default::default(),
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), wishes: Default::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            fists: Default::default(), stunting: Default::default(), car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, last_of: Default::default(), aloft: Aloft::default(), flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), flights: Default::default(), heaps: mouth::Heaps::default(), net: net::Net::default(), said: vec![],
+            fists: Default::default(), stunting: Default::default(), car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, last_of: Default::default(), aloft: Aloft::default(), flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), flights: Default::default(), heaps: mouth::Heaps::default(), net: net::Net::default(), said: vec![], lines: vec![],
         }
     }
 }
@@ -246,6 +254,35 @@ impl World {
         let f = turn(self.car_pose().1, [1.0, 0.0, 0.0]);
         ([f[0], f[2]], self.car.as_ref().map_or(0.0, |c| c.state.speed.abs()))
     }
+    /// Somebody else places the camera: metres east, up and south, and the lens in degrees. The game leaves it there.
+    pub fn pose(&mut self, eye: V, at: V, fov: f64) {
+        (self.camera.taken, self.camera.eye, self.camera.at, self.camera.up, self.camera.fov, self.camera.snap) = (true, eye, at, [0.0, 1.0, 0.0], fov, true);
+    }
+    /// the camera follows whoever is in the world again
+    pub fn free(&mut self) { self.camera.taken = false }
+    /// the ray from the camera through a place in the picture, 0 to 1 across and down
+    pub fn through(&self, x: f64, y: f64, size: [u32; 2]) -> (V, V) {
+        let (at, up, fov) = self.camera.seen();
+        let eye = self.camera.eye;
+        let sub = |a: V, b: V| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let unit = |a: V| { let l = car::hypot3(a[0], a[1], a[2]).max(1e-9); a.map(|v| v / l) };
+        let cross = camera::cross;
+        let ahead = unit(sub(at, eye));
+        let right = unit(cross(ahead, up));
+        let up = unit(cross(right, ahead));
+        let t = (fov.to_radians() / 2.0).tan();
+        let (w, h) = (size[0].max(1) as f64, size[1].max(1) as f64);
+        let (nx, ny) = ((2.0 * x - 1.0) * t * w / h, (1.0 - 2.0 * y) * t);
+        (eye, unit([ahead[0] + right[0] * nx + up[0] * ny, ahead[1] + right[1] * nx + up[1] * ny, ahead[2] + right[2] * nx + up[2] * ny]))
+    }
+    /// what a ray hits first, if anything: the ground, what stands on it, a car, a person
+    pub fn hit(&self, from: V, dir: V, far: f64) -> Option<Hit> {
+        let (t, n, c) = self.physics.ray(from, dir, far, physics::pick_query(), None)?;
+        let at = [from[0] + dir[0] * t, from[1] + dir[1] * t, from[2] + dir[2] * t];
+        Some(Hit { at, n, far: t, kind: self.physics.colliders.get(c).map_or("solid", physics::kind_of) })
+    }
+    /// what is under a place in the picture
+    pub fn under(&self, x: f64, y: f64, size: [u32; 2], far: f64) -> Option<Hit> { let (from, dir) = self.through(x, y, size); self.hit(from, dir, far) }
     /// Puts the car on its wheels at a place. `yaw` 0 is east, growing to the south.
     pub fn place(&mut self, x: f64, z: f64, yaw: f64) {
         let y = self.ground(x, z).unwrap_or(0.0);
@@ -530,4 +567,23 @@ fn take_car(w: &mut World, phase: Phase, b: &[f64]) {
     c.shove(physics, [b[18], b[19], b[20]], [b[21], b[22], b[23]]);
     // its own step did not run, and that is where it would have looked how fast it goes
     if phase == Phase::Replace { c.look(physics) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_ray_through_the_middle_goes_where_the_camera_looks() {
+        let mut w = World::default();
+        w.pose([0.0, 10.0, 0.0], [0.0, 10.0, -10.0], 60.0);
+        assert!(w.camera.taken);
+        let (from, dir) = w.through(0.5, 0.5, [200, 100]);
+        assert_eq!(from, [0.0, 10.0, 0.0]);
+        assert!(dir[2] < -0.99 && dir[0].abs() < 0.02 && dir[1].abs() < 0.02, "{dir:?}");
+        let (_, right) = w.through(1.0, 0.5, [200, 100]);
+        assert!(right[0] > 0.2, "{right:?}");
+        w.free();
+        assert!(!w.camera.taken);
+        assert!(w.hit([0.0, 10.0, 0.0], [0.0, -1.0, 0.0], 100.0).is_none());
+    }
 }

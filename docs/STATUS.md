@@ -57,7 +57,7 @@ One line for each feature. Updated 31 December 2026. How the later work is meant
 
 | Feature | State |
 |---|---|
-| The editor moves onto the Rust engine | Planned |
+| The editor moves onto the Rust engine | Started |
 | The TypeScript engine is deleted, the Rust engine becomes the main project, few folders in the root | Planned, after the editor |
 | What the games need from siomporas-arcade moves into this repository, before the TypeScript engine is deleted; later siomporas-arcade takes it from here | Planned |
 | Spark animations on billboards, screens and menus and between scenes: a player library in Rust in the [spark](https://github.com/hotspoons/spark) repository, with bindings for C, Python and WebAssembly | Planned |

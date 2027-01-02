@@ -77,7 +77,7 @@ files!(
     "water.wgsl",
     "wood_floor.wgsl",
     "fallen.wgsl",
-    "wave.wgsl", "waterlook.wgsl", "swell.wgsl", "wire.wgsl",
+    "wave.wgsl", "waterlook.wgsl", "swell.wgsl", "wire.wgsl", "line.wgsl",
 );
 
 pub const PROGRAMS: &[(&str, &[&str])] = &[
@@ -114,6 +114,7 @@ pub const PROGRAMS: &[(&str, &[&str])] = &[
     ("water.wgsl", &["SEA"]),
     ("swell.wgsl", &[]), ("around.wgsl", &[]), ("less.wgsl", &[]), ("thing.wgsl", &["DARK"]),
     ("wire.wgsl", &[]),
+    ("line.wgsl", &[]),
     ("chart.wgsl", &[]),
     ("chartlay.wgsl", &[]),
 ];

@@ -104,7 +104,7 @@ fn used(g: &Gpu, folder: Option<&Path>, gathers: bool) -> Result<(), String> {
         for sum in [false, true] {
             if sum && !gathers { continue }
             let _ = knobs.borrow_mut().set("gather", f32::from(u8::from(sum)));
-            s.draw(&g, &Shot { eye, sky: &sky, clouds: None, weather: Weather::default(), still: false, blocks: &[], things: &[], puffs: &[], veils: &[], built: (0, &[]), lamps: &[], own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea: None, swell: &Default::default(), dry: &[], holes: None, ground: &|_, _| Some(0.0) }, &to, size);
+            s.draw(&g, &Shot { eye, sky: &sky, clouds: None, weather: Weather::default(), still: false, blocks: &[], things: &[], puffs: &[], veils: &[], built: (0, &[]), lamps: &[], own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea: None, swell: &Default::default(), dry: &[], holes: None, lines: &[], ground: &|_, _| Some(0.0) }, &to, size);
             let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
         }
         s.refused.clone().map_or(Ok(()), Err)

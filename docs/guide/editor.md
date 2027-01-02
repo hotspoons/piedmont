@@ -29,7 +29,10 @@ committed to git from Settings (below).
 ## Place: dressing a world
 
 Place is a 3D view of the baked world from above, with nine tools at the top of the side panel. The
-same thing is on its own page at `/editor.html#<world>`.
+same thing is on its own page at `/editor.html#<world>`. On the Rust page (`just dev`) that address
+is the same world drawn by the Rust renderer: drag to slide, Shift-drag or right-drag to turn, the
+wheel to zoom, and a click to see what is under the pointer. The tools themselves are still on the
+TypeScript page (`just dev-ts`).
 
 | Key | Tool | What you make | Saved as |
 |---|---|---|---|
