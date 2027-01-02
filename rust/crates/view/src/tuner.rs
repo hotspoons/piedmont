@@ -20,7 +20,7 @@ impl Tuning {
     pub fn write(&self, v: &mut Value) { v["tuning"] = json!(self.moved); v["presets"] = json!(self.presets) }
 }
 /// whoever has numbers, as they stood in the last picture
-struct Shelf { id: &'static str, title: &'static str, rows: &'static [Row], now: Vec<f64>, base: Vec<f64>, presets: &'static [(&'static str, &'static [f64])], says: Vec<String> }
+struct Shelf { id: &'static str, title: &'static str, rows: &'static [Row], span: Vec<[f64; 3]>, now: Vec<f64>, base: Vec<f64>, presets: &'static [(&'static str, &'static [f64])], says: Vec<String> }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Item { Find, Only, Load, Keep, Forget, Clear, Shelf(usize), Set(usize), Row(usize, usize), Say(usize, usize) }
 /// in points: how wide it is where there is room, and how wide the arrows of a choice are
@@ -44,9 +44,9 @@ pub struct Tuner {
 fn key(id: &str, r: &Row) -> String { format!("{id}.{}", r.key) }
 fn same(a: f64, b: f64) -> bool { (a - b).abs() <= 1e-6 * a.abs().max(b.abs()).max(1e-3) }
 /// as many figures as a step has
-fn number(r: &Row, v: f64) -> String {
+fn number(r: &Row, span: [f64; 3], v: f64) -> String {
     if r.switch() { return if v > 0.5 { "on" } else { "off" }.into() }
-    let n = (0..5).find(|n| { let s = r.range[2] * 10f64.powi(*n); (s - s.round()).abs() < 1e-6 }).unwrap_or(5) as usize;
+    let n = (0..5).find(|n| { let s = span[2] * 10f64.powi(*n); (s - s.round()).abs() < 1e-6 }).unwrap_or(5) as usize;
     format!("{v:.n$} {}", r.unit).trim_end().into()
 }
 impl Tuner {
@@ -60,10 +60,10 @@ impl Tuner {
             let id = o.id();
             for r in o.rows() {
                 let k = key(id, r);
-                let to = match t.moved.get(&k).or(under.get(&k)) { Some(v) => r.fit(*v), None if undone.contains(&k) => Some(o.base(r)), None => None };
+                let to = match t.moved.get(&k).or(under.get(&k)) { Some(v) => r.fit_in(o.span(r), *v), None if undone.contains(&k) => Some(o.base(r)), None => None };
                 if let (Some(to), Some(is)) = (to, o.get(r.key)) { if !same(to, is) { o.set(r.key, to) } }
             }
-            if open { shelves.push(Shelf { id, title: o.title(), rows: o.rows(), now: o.rows().iter().map(|r| o.get(r.key).unwrap_or(f64::NAN)).collect(), base: o.rows().iter().map(|r| under.get(&key(id, r)).copied().unwrap_or_else(|| o.base(r))).collect(), presets: o.presets(), says: o.says() }) }
+            if open { shelves.push(Shelf { id, title: o.title(), rows: o.rows(), span: o.rows().iter().map(|r| o.span(r)).collect(), now: o.rows().iter().map(|r| o.get(r.key).unwrap_or(f64::NAN)).collect(), base: o.rows().iter().map(|r| under.get(&key(id, r)).copied().unwrap_or_else(|| o.base(r))).collect(), presets: o.presets(), says: o.says() }) }
         });
         self.at = self.at.min(self.items().len() - 1);
     }
@@ -75,29 +75,37 @@ impl Tuner {
         let text = format!("{} {} {} {}", s.title, r.name, r.help, r.key).to_lowercase();
         (!self.only || !same(s.now[k], s.base[k])) && self.find.split_whitespace().all(|w| text.contains(w))
     }
+    /// the first shelf of this title: shelves that share a title are one section
+    fn head(&self, title: &str) -> usize { self.shelves.iter().position(|s| s.title == title).unwrap_or(0) }
+    fn opened(&self, title: &str) -> bool { self.out.is_some_and(|id| self.shelves.iter().any(|s| s.id == id && s.title == title)) }
     fn items(&self) -> Vec<Item> {
         let mut v = vec![Item::Find, Item::Only, Item::Load, Item::Keep, Item::Forget, Item::Clear];
         for (i, s) in self.shelves.iter().enumerate() {
+            if self.head(s.title) != i { continue }
+            let kin: Vec<usize> = self.shelves.iter().enumerate().filter(|(_, o)| o.title == s.title).map(|(j, _)| j).collect();
             if self.narrow() {
-                let rows: Vec<Item> = (0..s.rows.len()).filter(|k| self.wanted(s, *k)).map(|k| Item::Row(i, k)).collect();
+                let rows: Vec<Item> = kin.iter().flat_map(|&j| (0..self.shelves[j].rows.len()).filter(move |&k| self.wanted(&self.shelves[j], k)).map(move |k| Item::Row(j, k))).collect();
                 if !rows.is_empty() { v.push(Item::Shelf(i)); v.extend(rows) }
                 continue
             }
             v.push(Item::Shelf(i));
-            if self.out != Some(s.id) { continue }
-            if !s.presets.is_empty() { v.push(Item::Set(i)) }
-            v.extend((0..s.rows.len()).map(|k| Item::Row(i, k)));
-            v.extend((0..s.says.len()).map(|k| Item::Say(i, k)));
+            if !self.opened(s.title) { continue }
+            for j in kin {
+                let o = &self.shelves[j];
+                if !o.presets.is_empty() { v.push(Item::Set(j)) }
+                v.extend((0..o.rows.len()).map(|k| Item::Row(j, k)));
+                v.extend((0..o.says.len()).map(|k| Item::Say(j, k)));
+            }
         }
         v
     }
     /// puts a number where it is wanted; what is as it came is not kept
     fn put(&mut self, t: &mut Tuning, i: usize, k: usize, v: f64) {
         let s = &mut self.shelves[i];
-        let (r, Some(v)) = (&s.rows[k], s.rows[k].fit(v)) else { return };
+        let (r, Some(v)) = (&s.rows[k], s.rows[k].fit_in(s.span[k], v)) else { return };
         let name = key(s.id, r);
         // (a car's own number may be between two steps: then the nearest is its own)
-        if r.fit(s.base[k]).is_some_and(|b| same(b, v)) { s.now[k] = s.base[k]; if t.moved.remove(&name).is_some() { self.undone.push(name) } } else { s.now[k] = v; t.moved.insert(name, v); }
+        if r.fit_in(s.span[k], s.base[k]).is_some_and(|b| same(b, v)) { s.now[k] = s.base[k]; if t.moved.remove(&name).is_some() { self.undone.push(name) } } else { s.now[k] = v; t.moved.insert(name, v); }
     }
     fn load(&mut self, t: &mut Tuning, to: Values) { let was = std::mem::replace(&mut t.moved, to); self.undone.extend(was.into_keys().filter(|k| !t.moved.contains_key(k))) }
     /// True: something is another, and is to be kept.
@@ -135,9 +143,9 @@ impl Tuner {
             (Item::Set(i), Act::Take) => { for (k, v) in self.shelves[i].presets[self.set].1.iter().enumerate() { self.put(t, i, k, *v) } return true }
             (Item::Set(i), _) => self.set = on(self.set, self.shelves[i].presets.len()),
             (Item::Row(i, k), _) => {
-                let (r, now, base) = (&self.shelves[i].rows[k], self.shelves[i].now[k], self.shelves[i].base[k]);
+                let (r, now, base, span) = (&self.shelves[i].rows[k], self.shelves[i].now[k], self.shelves[i].base[k], self.shelves[i].span[k]);
                 let far = if self.run > RUN { 3.0 } else { 1.0 };
-                let to = match a { Act::Take if r.switch() => 1.0 - now, Act::Take => base, _ => now + by as f64 * r.range[2] * far };
+                let to = match a { Act::Take if r.switch() => 1.0 - now, Act::Take => base, _ => now + by as f64 * span[2] * far };
                 self.put(t, i, k, to);
                 return true
             }
@@ -194,8 +202,8 @@ impl Tuner {
         let (from, long) = thin(b[2]);
         if let Some((i, k)) = self.bar {
             // (its owner may have gone)
-            let Some(r) = self.shelves.get(i).and_then(|s| s.rows.get(k)) else { self.bar = None; return (true, false) };
-            let [least, most, _] = r.range;
+            let Some(_) = self.shelves.get(i).and_then(|s| s.rows.get(k)) else { self.bar = None; return (true, false) };
+            let [least, most, _] = self.shelves[i].span[k];
             self.put(t, i, k, least + (most - least) * f64::from(((x - from) / long).clamp(0.0, 1.0)));
             return (true, false)
         }
@@ -243,13 +251,13 @@ impl Tuner {
             Item::Find => row("Search", Kind::Field { says: self.find.clone(), typing: self.typing }),
             Item::Only => row("Show", Kind::Choice { of: vec!["All".into(), "Changed".into()], at: usize::from(self.only) }),
             Item::Keep => row("Save changes as a preset", Kind::Act), Item::Forget => row("Delete this preset", Kind::Act), Item::Clear => row("Reset all to defaults", Kind::Act),
-            Item::Shelf(i) => { let s = &self.shelves[i]; style::Item { value: many(moved(s)), ..row(s.title, Kind::Fold(self.narrow() || self.out == Some(s.id))) } }
+            Item::Shelf(i) => { let s = &self.shelves[i]; let n: usize = self.shelves.iter().filter(|o| o.title == s.title).map(&moved).sum(); style::Item { value: many(n), ..row(s.title, Kind::Fold(self.narrow() || self.opened(s.title))) } }
             Item::Set(i) => row("Built-in preset", Kind::Step(self.shelves[i].presets[self.set.min(self.shelves[i].presets.len() - 1)].0.into())),
             Item::Row(i, k) => {
                 let s = &self.shelves[i];
-                let (r, v) = (&s.rows[k], s.now[k]);
-                let [least, most, _] = r.range;
-                style::Item { moved: t.moved.contains_key(&key(s.id, r)), ..row(r.name, if r.switch() { Kind::Switch(v > 0.5) } else { Kind::Slide { part: ((v - least) / (most - least)) as f32, says: number(r, v) } }) }
+                let (r, v, span) = (&s.rows[k], s.now[k], s.span[k]);
+                let [least, most, _] = span;
+                style::Item { moved: t.moved.contains_key(&key(s.id, r)), ..row(r.name, if r.switch() { Kind::Switch(v > 0.5) } else { Kind::Slide { part: ((v - least) / (most - least)) as f32, says: number(r, span, v) } }) }
             }
             Item::Say(i, k) => row(&self.shelves[i].says[k], Kind::Info(String::new())),
         }).collect();
@@ -257,7 +265,7 @@ impl Tuner {
             Item::Find => [if self.typing { "Type part of a name. Enter: done. Escape: clear." } else { "Enter or /: type to search. Left: clear." }.to_string(), String::new()], Item::Only => ["All settings, or only those you changed.".into(), String::new()],
             Item::Load => ["Left and right: pick one. Enter or A: load it.".to_string(), String::new()], Item::Keep => ["Saves it under the next free number.".into(), String::new()], Item::Forget => ["Your current changes stay.".into(), String::new()], Item::Clear => ["Saved presets are kept.".into(), String::new()],
             Item::Shelf(_) | Item::Say(..) => ["Enter or A: open or close".into(), String::new()], Item::Set(_) => ["Left and right: pick one. Enter or A: apply it to this group.".into(), String::new()],
-            Item::Row(i, k) => { let (s, r) = (&self.shelves[i], &self.shelves[i].rows[k]); [r.help.into(), if r.switch() { format!("Default: {}", number(r, s.base[k])) } else { format!("{} to {}, default {}. Enter or A: reset", number(r, r.range[0]), number(r, r.range[1]), number(r, s.base[k])) }] }
+            Item::Row(i, k) => { let (s, r) = (&self.shelves[i], &self.shelves[i].rows[k]); let span = s.span[k]; [r.help.into(), if r.switch() { format!("Default: {}", number(r, span, s.base[k])) } else { format!("{} to {}, default {}. Enter or A: reset", number(r, span, span[0]), number(r, span, span[1]), number(r, span, s.base[k])) }] }
         };
         (place, Sheet { title: "Tuning panel".into(), value: if t.moved.is_empty() { "Defaults".into() } else { many(t.moved.len()) }, rows, on: self.at.checked_sub(over).filter(|i| *i < room), over, all: items.len(), help })
     }

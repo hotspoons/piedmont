@@ -54,7 +54,7 @@ impl World {
     /// all of them, for a script
     pub fn say_settings(&mut self) -> Value {
         let mut all: serde_json::Map<_, _> = self.settings().iter().map(|s| (s.key.clone(), json!({ "name": s.name, "help": s.help, "least": s.least, "most": s.most, "step": s.step, "now": s.now }))).collect();
-        self.tuned(&mut |o| for r in o.rows() { all.insert(format!("{}.{}", o.id(), r.key), json!({ "name": r.name, "help": r.help, "least": r.range[0], "most": r.range[1], "step": r.range[2], "now": o.get(r.key) })); });
+        self.tuned(&mut |o| for r in o.rows() { let [least, most, step] = o.span(r); all.insert(format!("{}.{}", o.id(), r.key), json!({ "name": r.name, "help": r.help, "least": least, "most": most, "step": step, "now": o.get(r.key) })); });
         all.into()
     }
 }

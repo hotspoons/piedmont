@@ -59,10 +59,13 @@ on opens beside them (on a phone, in place of them):
   you have moved, and each setting, section or tab can be put back.
   The *display* section has the camera's tone curve and bloom (`TONEMAP`, `EXPOSURE`, `BLOOM`)
   and the haze (`AERIAL_FOG`); the *weather* section the standing water after rain (`PUDDLES`,
-  `PUDDLE_DRY_RATE`) and its reflections (`SSR`); the
-  *buildings* section the rooms and night lights behind the windows (`WINDOW_ROOMS`,
-  `WINDOW_LIT_SHARE`, `WINDOW_LIGHTS`); the *footprint* section the travel cone that decides what
-  streams first at speed (`CONE_*`).
+  `PUDDLE_DRY_RATE`) and its reflections (`SSR`); the *buildings* section the rooms and night
+  lights behind the windows (`WINDOW_ROOMS`, `WINDOW_LIT_SHARE`, `WINDOW_LIGHTS`); the *footprint*
+  section the travel cone that decides what streams first at speed (`CONE_*`).
+  Under **Water**, **Water level** is off. Turned on, **Height** runs from the lowest ground on this
+  map to the highest — about sea level to 400 ft on a Washington map, and from the valley floor to
+  the peaks about Boulder — and raising it floods the land below that height. Off, the map keeps
+  its own water.
 
 Arrows or WASD move through the menu, Enter, Space or the A button select, Backspace or B go back,
 and Start pauses.
@@ -241,6 +244,8 @@ The hawk and the winged person do the same while they are on their feet. On the 
 - Too slow, the wings let go and the nose drops: let it, open the throttle, and pull out once it has speed again.
 
 What flaps its wings banks with the stick and levels itself.
+
+From about 50,000 ft the sky overhead goes dark and the stars show, by day as well as by night. The day stays along the horizon, and the horizon itself sinks.
 
 **Three views in the air.** Anything that flies starts in the view *locked to the aircraft*, from behind, like a flight
 simulator: it banks, rolls and loops with the aircraft, so it is the horizon that tilts. The camera button (C) goes on to the

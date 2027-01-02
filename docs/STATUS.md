@@ -37,7 +37,7 @@ One line for each feature. Updated 31 December 2026. How the later work is meant
 | Missiles go off on distant ground too, and the trees there fall | Testing |
 | Jets, helicopters and cars fire missiles equally fast | Testing |
 | The window opens at once with "Loading" and how far it is (Mac, Windows) | Testing |
-| Sea level in the tuning panel; at 0, as it comes, the map's own water | Testing |
+| Water level in the tuning panel, off until it is turned on; the height runs from this map's lowest ground to its highest | Testing |
 | A game controller works right after a pause, and quick presses count at a low frame rate (web page) | Testing |
 
 `main` on GitHub has all of the Rust engine since 31 December. The TypeScript game is frozen: nothing new goes into it, and it is deleted once the editor runs on the Rust engine.

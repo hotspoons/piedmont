@@ -13,7 +13,7 @@ pub type Key = (u32, u32);
 struct Entry { z: u32, zmin: f64, zscale: f64, pack: String, photo: Option<String>, mid: [f64; 2], half: f64, /** which of the eight round it are not the map's own, east and south, and what lies there instead */ seam: Vec<((i32, i32), Id)> }
 /// the ground of one tile, ready to be drawn (`mesh`, with a wall round its edge; `photo` is a file's name, if there is one) and to be
 /// stood on; `crowns`: how high the trees stand over it, m
-pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: Option<String>, pub crowns: Option<Crowns>, /** the streams that run through it, once somebody has laid them */ pub beds: OnceLock<Beds>, /** what stands on it that stops a car, once somebody has put it there */ pub posts: OnceLock<Posts>, /** the heads of its traffic signals: the middle of each, and the way it looks, clockwise from north and last where its pole stands */ pub heads: OnceLock<Vec<([f64; 3], f64, [f64; 2])>>, /** who is parked on it */ pub cars: OnceLock<Vec<Group>>, /** the piers in it that go down through the sea: from where to where each goes, east and south, and half of how thick it is */ pub piers: OnceLock<Vec<[f64; 5]>>, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
+pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: Option<String>, pub crowns: Option<Crowns>, /** the streams that run through it, once somebody has laid them */ pub beds: OnceLock<Beds>, /** what stands on it that stops a car, once somebody has put it there */ pub posts: OnceLock<Posts>, /** the heads of its traffic signals: the middle of each, and the way it looks, clockwise from north and last where its pole stands */ pub heads: OnceLock<Vec<([f64; 3], f64, [f64; 2])>>, /** who is parked on it */ pub cars: OnceLock<Vec<Group>>, /** the piers in it that go down through the sea: from where to where each goes, east and south, and half of how thick it is */ pub piers: OnceLock<Vec<[f64; 5]>>, /** m up: the lowest and the highest of its ground */ pub low: f64, pub high: f64, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
 /// heights in quarters of a metre, from the tile's north-west corner
 pub struct Crowns { pub w: usize, pub h: usize, pub data: Vec<u8> }
 impl Crowns {
@@ -37,6 +37,8 @@ impl Tile {
         let mut mesh = grid_slowly::<f64x2, f32x4, _>(&dem, at, stride, breath).await;
         drop(dem);
         breath().await;
+        // (the mesh is the height the water is drawn against: metres up in this world's frame)
+        let (low, high) = mesh.pos.chunks_exact(3).map(|p| p[1]).filter(|h| h.is_finite()).fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), h| (a.min(h), b.max(h)));
         let (cols, rows) = (mesh.cols, mesh.rows);
         let at = |i: usize| [f64::from(mesh.pos[i * 3]), f64::from(mesh.pos[i * 3 + 2])];
         let (o, a, b) = (at(0), at(cols - 1), at((rows - 1) * cols));
@@ -45,7 +47,7 @@ impl Tile {
         wall(&mut mesh);
         hang(&mut mesh);
         breath().await;
-        Tile { beds: OnceLock::new(), posts: OnceLock::new(), heads: OnceLock::new(), cars: OnceLock::new(), piers: OnceLock::new(), key, fine, mesh, photo, crowns, cols, rows, from: o, along, down }
+        Tile { beds: OnceLock::new(), posts: OnceLock::new(), heads: OnceLock::new(), cars: OnceLock::new(), piers: OnceLock::new(), low: f64::from(low), high: f64::from(high), key, fine, mesh, photo, crowns, cols, rows, from: o, along, down }
     }
     /// The height at a place, if it is this tile's. A tile is almost a parallelogram in metres; what it is not is
     /// taken up by looking where the post next to the first guess really stands.
@@ -310,11 +312,40 @@ const PUT: f64 = 2000.0;
 
 /// m over its level: how high the sea is drawn, for a survey lays it flat at about the tide it was flown at; and how little of it still is its shore
 pub const SEA: f64 = 0.35;
-piedmont_tune::knobs! {
-    /// how high the sea stands against where the map has it; at 0 nothing here is any other than the map says
-    pub struct Tide "sea", "Sea" in "day" {
-        rise: "Sea level", "m", [-20.0, 300.0, 0.5], 0.0, "0 is the map's own water. Above it the sea rises that far and floods the land; below it, the sea falls.";
+/// The water level somebody sets. Off, the map keeps its own water. On, the water stands at `level`, metres above sea level,
+/// and the slider runs from the lowest ground on this map to the highest: near sea level to a few hundred feet about Washington,
+/// and from the valley floor to the peaks about Boulder.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tide { pub on: f64, pub level: f64, low: f64, high: f64, known: bool }
+impl Default for Tide { fn default() -> Self { Tide { on: 0.0, level: 0.0, low: -20.0, high: 300.0, known: false } } }
+impl Tide {
+    /// how far the water is raised from where the map has it; 0 while the level is off
+    pub fn rise(&self) -> f64 { if self.on > 0.5 { self.level } else { 0.0 } }
+    /// the ground of this map, metres above sea level
+    pub fn reach(&mut self, low: f64, high: f64) {
+        if !low.is_finite() || !high.is_finite() { return }
+        // (until somebody moves it, the height stays at the lowest ground, which a new tile may find lower)
+        let start = !self.known || (self.level - self.low).abs() < 1e-3;
+        if self.known { (self.low, self.high) = (self.low.min(low), self.high.max(high)) } else { (self.low, self.high, self.known) = (low, high, true) }
+        if self.high < self.low + 0.5 { self.high = self.low + 0.5 }
+        if start { self.level = self.low }
+        self.level = self.level.clamp(self.low, self.high);
     }
+}
+impl piedmont_tune::Tuned for Tide {
+    fn id(&self) -> &'static str { "sea" }
+    fn title(&self) -> &'static str { "Water" }
+    fn rows(&self) -> &'static [piedmont_tune::Row] {
+        static ROWS: [piedmont_tune::Row; 2] = [
+            piedmont_tune::Row { key: "on", name: "Water level", unit: "", range: [0.0, 1.0, 1.0], base: 0.0, help: "Off: the map's own water. On: the water stands at the height below, and raising that floods the land under it.", scene: "shore" },
+            piedmont_tune::Row { key: "level", name: "Height", unit: "m", range: [-500.0, 9000.0, 0.5], base: 0.0, help: "Metres above sea level. The slider runs from the lowest ground on this map to the highest.", scene: "shore" },
+        ];
+        &ROWS
+    }
+    fn get(&self, key: &str) -> Option<f64> { match key { "on" => Some(self.on), "level" => Some(self.level), _ => None } }
+    fn set(&mut self, key: &str, v: f64) { match key { "on" => self.on = v, "level" => self.level = v.clamp(self.low, self.high), _ => {} } }
+    fn base(&self, row: &piedmont_tune::Row) -> f64 { if row.key == "level" { self.low } else { row.base } }
+    fn span(&self, row: &piedmont_tune::Row) -> [f64; 3] { if row.key == "level" { [self.low, self.high, 0.5] } else { row.range } }
 }
 const SHORE: f64 = 0.1;
 /// how far round a place is looked for the sea, and a little, m
@@ -342,6 +373,9 @@ impl Site {
             let (pack, photo) = outer::files(ix, e);
             ((x, y), Entry { z, zmin: n(&e["dem"]["zmin"]), zscale: n(&e["dem"]["zscale"]), pack, photo, mid: [c[0], -c[1]], half: (k[0] - c[0]).abs().max((k[1] - c[1]).abs()), seam: vec![] })
         }).collect();
+        let (low, high) = entries.iter().map(|(&(x, y), e)| { let b = tile_bounds(e.z, x, y); anchor.to_local((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0, e.zmin)[2] }).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), z| (a.min(z), b.max(z)));
+        let mut tide = Tide::default();
+        tide.reach(low, high);
         let outer = Outer::read(p, past.as_ref(), &anchor);
         let seams: Vec<_> = entries.keys().map(|k| (-1..=1).flat_map(|y| (-1..=1).map(move |x| (x, y))).filter_map(|(x, y)| { let o = (k.0.wrapping_add_signed(x), k.1.wrapping_add_signed(y)); if entries.contains_key(&o) { None } else { Some(((x, y), outer.over(o)?)) } }).collect()).collect();
         for (e, s) in entries.values_mut().zip(seams) { e.seam = s }
@@ -361,7 +395,7 @@ impl Site {
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(base.water.clone());
         let plan = Arc::new(Plan::of(vec![base]));
-        Ok(Site { yonder: Default::default(), regions, waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, tide: Tide::default(), name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), mark: list::mark(&text), listed: Listed::default(), surveyor: None, streets: true, text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], looks: vec![Look::default()], then: 0.0, refused: 0, thrown: 0, waits: false, seen: vec![], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, wide: None, reach: FAR, wanted: vec![], entries })
+        Ok(Site { yonder: Default::default(), regions, waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, tide, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), mark: list::mark(&text), listed: Listed::default(), surveyor: None, streets: true, text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], looks: vec![Look::default()], then: 0.0, refused: 0, thrown: 0, waits: false, seen: vec![], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, wide: None, reach: FAR, wanted: vec![], entries })
     }
     /// Is a piece that failed asked for once more? Not at once: a network that is gone for a moment is not back in a millisecond.
     fn again(&mut self, p: Piece) -> bool {
@@ -611,7 +645,9 @@ impl Site {
         // nothing has come and nobody has gone anywhere; or a little has come, and more is about to
         self.asked += 1;
         let far = self.quiet.as_ref().filter(|q| q.len() == by.len()).map(|q| q.iter().zip(by).map(|(a, b)| (0..2).map(|i| (a.at[i] - b.at[i]).abs().max((a.vel[i] - b.vel[i]).abs() / 4.0)).fold(0.0, f64::max)).fold(0.0, f64::max));
-        if far.is_some_and(|far| far < 4.0 && !self.dirty || far < 32.0 && self.asked < LULL && self.waiting() > 3) { self.feed(); return changed }
+        // (a raised water level floods the land under a car that is standing still: the sea is looked for again even then)
+        let stale = self.sea_at.is_some_and(|(_, was)| was != self.tide.rise());
+        if !stale && far.is_some_and(|far| far < 4.0 && !self.dirty || far < 32.0 && self.asked < LULL && self.waiting() > 3) { self.feed(); return changed }
         if self.dirty { self.sea_at = None }
         self.look_for_sea(x, z);
         (self.quiet, self.last, self.dirty, self.asked) = (Some(by.to_vec()), [x, z], false, 0);
@@ -790,7 +826,7 @@ impl Site {
         };
         self.out.remove(&job);
         match r {
-            Ok(t) => { let [_, card] = self.scale.of(job); self.scale.put(job, [t.weight(), card]); self.tiles.insert(job.0, Arc::new(t)); self.flatten(); self.changes += 1; true }
+            Ok(t) => { let [_, card] = self.scale.of(job); self.scale.put(job, [t.weight(), card]); self.tide.reach(t.low, t.high); self.tiles.insert(job.0, Arc::new(t)); self.flatten(); self.changes += 1; true }
             Err(e) => { self.broken.insert(job.0, e); self.dirty = true; false }
         }
     }
@@ -845,7 +881,7 @@ impl Site {
     /// What is underfoot for whoever is that high: the highest deck that is not above them, or else the ground.
     pub fn level(&self, x: f64, z: f64, from: f64) -> Option<f64> { if let Some(y) = self.under(x, z, from) { return Some(y) } let (a, b) = (self.ground(x, z), self.decks.under(x, z, from)); match (a, b) { (Some(a), Some(b)) => Some(a.max(b)), (a, b) => a.or(b) } }
     /// how high the sea is at rest there
-    pub fn shore(&self, x: f64, z: f64) -> f64 { fall(x, z) + SEA + self.tide.rise }
+    pub fn shore(&self, x: f64, z: f64) -> f64 { fall(x, z) + SEA + self.tide.rise() }
     pub fn water(&self, x: f64, z: f64) -> Option<crate::modes::Water> {
         let lake = self.water.at(x, -z);
         let top = self.shore(x, z);
@@ -890,7 +926,7 @@ impl Site {
     }
     /// Is there sea near here? Ground under its line within a mile, at three places at least: one pit is not a coast (world/water.ts seaVisible, but all round).
     fn look_for_sea(&mut self, x: f64, z: f64) {
-        let rise = self.tide.rise;
+        let rise = self.tide.rise();
         if self.sea_at.is_some_and(|a| a.1 != rise) { self.lee = Reach::default(); self.sea_at = None }
         if self.sea_at.is_some_and(|(a, _)| (a[0] - x).long(a[1] - z) < 25.0) { return }
         self.sea_at = Some(([x, z], rise));

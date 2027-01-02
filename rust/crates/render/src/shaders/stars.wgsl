@@ -10,8 +10,9 @@ struct Space {
   more: vec4f,
 }
 @group(1) @binding(0) var<uniform> space: Space;
-/// what comes through the clouds there
-fn through(at: vec2f) -> f32 { return 1.0 - textureSampleLevel(cloud_picture, held, at * frame.size.zw, 0.0).a; }
+/// what comes through the clouds there; from high up the night shows by day and no cloud is over it
+fn through(at: vec2f) -> f32 { return 1.0 - textureSampleLevel(cloud_picture, held, at * frame.size.zw, 0.0).a * (1.0 - frame.tone.w); }
+fn dark() -> f32 { return max(1.0 - frame.sun_dir.w, frame.tone.w); }
 
 #if BAND
 @group(1) @binding(1) var plate: texture_2d<f32>;
@@ -40,7 +41,7 @@ fn plate_at(uv: vec2f) -> f32 { let v = textureSampleLevel(plate, repeated, uv, 
   let sharp = max(deep + (deep - round) * 1.2, 0.0);
   let hue = textureSampleLevel(plate_hue, repeated, uv, 0.0).rgb * 2.0;
   let low = mix(0.3, 1.0, smoothstep(-0.01, 0.35, d.y));
-  return vec4f(hue * sharp * key * low * rim * space.south.w * (1.0 - frame.sun_dir.w) * through(v.clip.xy), 0);
+  return vec4f(hue * sharp * key * low * rim * space.south.w * dark() * through(v.clip.xy), 0);
 }
 #else
 struct V { @builtin(position) clip: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) core: vec3f, @location(2) @interpolate(flat) halo: vec3f }
@@ -54,7 +55,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) q: vec2f, @location(1) @
   // Each twinkles in its own time, the more the lower it stands; low down the air takes most of it. None stands before the moon.
   let restless = mix(1.0, 0.45, smoothstep(0.35, 0.02, high)) * air;
   let twinkle = 1.0 - restless * 0.3 * (0.5 + 0.5 * sin(frame.eye.w * (1.2 + 2.2 * own.w) + own.w * 31.4));
-  let left = twinkle * mix(1.0 - 0.65 * air, 1.0, smoothstep(-0.01, 0.35, high)) * smoothstep(-0.015, 0.06, high) * (1.0 - frame.sun_dir.w) * (1.0 - smoothstep(0.9995, 0.9997, dot(d, frame.moon.xyz)));
+  let left = twinkle * mix(1.0 - 0.65 * air, 1.0, smoothstep(-0.01, 0.35, high)) * smoothstep(-0.015, 0.06, high) * dark() * (1.0 - smoothstep(0.9995, 0.9997, dot(d, frame.moon.xyz)));
   var out: V;
   // (one that is not to be seen is no square at all)
   if (left * bright <= 0.0) { out.clip = vec4f(0, 0, 2, 1); return out; }

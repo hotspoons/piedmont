@@ -91,7 +91,7 @@ const BOUNCE: Rgb = [0.13, 0.125, 0.085];
 fn low_sun(up: f64) -> f64 { (1.0 - step(up, 8.0, 26.0)) * step(up, -3.0, 2.0) }
 
 struct Daylight { table: Vec<f32>, sun: Rgb, /** what there is of it above the clouds, and what the whole sky gives a cloud */ top: Rgb, dome: Rgb, sky: Rgb, ground: Rgb, zenith: Rgb, toward: Rgb, away: Rgb }
-fn daylight(m: &Model, up: f64, grey: f64, tint: Rgb) -> Daylight {
+fn daylight(m: &Model, seen: &Model, up: f64, grey: f64, tint: Rgb) -> Daylight {
     let high = up.to_radians().sin().max(0.0);
     let total = add(by(m.sun, high), m.sky);
     // a wall that faces a low sun gets ten times what the ground does, and a camera sees both
@@ -108,7 +108,7 @@ fn daylight(m: &Model, up: f64, grey: f64, tint: Rgb) -> Daylight {
     // (the clouds are drawn over it: in their gaps the sky is still blue, and only a shut one is grey. Its rim shuts first)
     let shown = |v: Rgb, over: f64, grey: f64| [0, 1, 2].map(|c| { let l = v[c] * gain[c]; l + (cloudy[c] * over - l) * grey });
     let (above, rim) = (shut_off(grey, 90.0), shut_off(grey, 0.0));
-    let table = m.table.chunks_exact(3).enumerate().flat_map(|(i, p)| {
+    let table = seen.table.chunks_exact(3).enumerate().flat_map(|(i, p)| {
         let row = (i / air::SKY[0]) as f64 / (air::SKY[1] - 1) as f64;
         shown([0, 1, 2].map(|c| f64::from(p[c])), dim(row * row * 90.0), shut_off(grey, row * row * 90.0)).map(|v| v as f32)
     }).collect();
@@ -121,31 +121,36 @@ fn daylight(m: &Model, up: f64, grey: f64, tint: Rgb) -> Daylight {
     // the shade is not blue alone: walls and ground throw back what is warm, and less of it when the sun is low
     let sky = by(mix(sky, [luminance(sky); 3], (0.68 - 0.3 * low) * (1.0 - grey)), 1.35 - 0.2 * low * (1.0 - grey));
     let ground = [0, 1, 2].map(|c| BOUNCE[c] * (sun[c] * high + sky[c]) / PI);
-    Daylight { table, sun, top, dome, sky, ground, zenith: shown(m.zenith, 1.0, above), toward: shown(m.toward, dim(0.0), rim), away: shown(m.away, dim(0.0), rim) }
+    // the light is the ground's, whoever looks at it; what the dome shows is the sky from here
+    Daylight { table, sun, top, dome, sky, ground, zenith: shown(seen.zenith, 1.0, above), toward: shown(seen.toward, dim(0.0), rim), away: shown(seen.away, dim(0.0), rim) }
 }
 
 /// What falls on a cloud: toward the lamp, what a white wall facing it sends back above them, and what the sky and the ground do.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Lit { pub lamp: [f32; 4], pub sun: [f32; 4], pub sky: [f32; 4], pub ground: [f32; 4] }
 /// The light, kept from picture to picture: the air is worked out again when the sun has moved enough to see.
-pub struct Sun { pub season: Season, /** what a game may change (`engine/looks.rs`) */ pub look: Numbers, pub weather: Weather, pub film: Film, /** how a jet's flame looks */ pub burner: crate::flame::Burner, /** somebody has had `film` since the last picture */ turned: bool, /** how the grass here differs from what the season says, -1 greener to 1 dead (`engine/src/green.rs`) */ pub moved: f64, /** how many times the sky's own light the towns round about add to it, as high as the eye is */ pub town: f64, /** what a stroke of lightning adds at this moment */ pub flash: f64, /** what the last sky gave the clouds, and their storms */ pub lit: Lit, pub over: crate::clouds::Sky, model: Option<(f64, f64, Model)>, shut: f64, table: (f64, Arc<Vec<f32>>), stamp: u64, iris: f64 }
-impl Default for Sun { fn default() -> Self { Sun { season: SEASONS[2].1, look: Numbers::default(), weather: Weather::default(), film: Film::default(), burner: Default::default(), turned: false, moved: 0.0, town: 0.0, flash: 0.0, lit: Lit::default(), over: Default::default(), model: None, shut: f64::NAN, table: (f64::NAN, Arc::new(vec![])), stamp: 0, iris: 1.0 } } }
+pub struct Sun { pub season: Season, /** what a game may change (`engine/looks.rs`) */ pub look: Numbers, pub weather: Weather, pub film: Film, /** how a jet's flame looks */ pub burner: crate::flame::Burner, /** somebody has had `film` since the last picture */ turned: bool, /** how the grass here differs from what the season says, -1 greener to 1 dead (`engine/src/green.rs`) */ pub moved: f64, /** how many times the sky's own light the towns round about add to it, as high as the eye is */ pub town: f64, /** what a stroke of lightning adds at this moment */ pub flash: f64, /** what the last sky gave the clouds, and their storms */ pub lit: Lit, pub over: crate::clouds::Sky, model: Option<(f64, f64, Model)>, /** the sky from each height reached under that sun */ aloft: Vec<Option<Model>>, /** km: how high the eye was when the sky was last made for it */ high: f64, shut: f64, table: (f64, Arc<Vec<f32>>), stamp: u64, iris: f64 }
+impl Default for Sun { fn default() -> Self { Sun { season: SEASONS[2].1, look: Numbers::default(), weather: Weather::default(), film: Film::default(), burner: Default::default(), turned: false, moved: 0.0, town: 0.0, flash: 0.0, lit: Lit::default(), over: Default::default(), model: None, aloft: vec![None; air::LEVELS.len()], high: f64::NAN, shut: f64::NAN, table: (f64::NAN, Arc::new(vec![])), stamp: 0, iris: 1.0 } } }
 impl Sun {
     pub fn of(season: Season) -> Self { Sun { season, ..Default::default() } }
     /// its numbers, for whoever turns them before a picture; they are the game's again after it
     pub fn tuned(&mut self, game: &Numbers, f: &mut dyn FnMut(&mut dyn Tuned)) { let game = Film::of(game); (self.film, self.turned) = (game, true); f(&mut Turned { film: &mut self.film, game }); f(&mut self.burner) }
     /// what the game says of them, before a picture
     pub(crate) fn told(&mut self, game: Numbers) { self.look = game; if !std::mem::take(&mut self.turned) { self.film = Film::of(&game) } }
-    /// `ms`: the time, UTC; `at`: degrees east and north; `look`: which way the picture is taken; `floor`: how high the ground is; `dt`: seconds since the last, or none for a picture on its own
-    pub fn sky(&mut self, ms: f64, at: [f64; 2], look: Rgb, floor: f64, dt: Option<f64>) -> Sky {
+    /// `ms`: the time, UTC; `at`: degrees east and north; `look`: which way the picture is taken; `floor`: how high the ground is; `eye`: metres the eye is over the ground at the map's origin; `dt`: seconds since the last, or none for a picture on its own
+    pub fn sky(&mut self, ms: f64, at: [f64; 2], look: Rgb, floor: f64, eye: f64, dt: Option<f64>) -> Sky {
         let (up, round) = sun::sun(ms, at[1], at[0]);
         let (dir, (moon, phase)) = (sun::way(up, round), sun::moon(ms, at[1], at[0]));
         let (w, s, k) = (self.weather, self.season, self.film);
         let mie = 3.6 + 1.6 * w.grey;
-        if self.model.as_ref().is_none_or(|(u, m, _)| (u - up).abs() > if up < 12.0 { 0.08 } else { 0.25 } || (m - mie).abs() > 0.04) { self.model = Some((up, mie, air::sky(up, mie))); self.stamp += 1 }
+        if self.model.as_ref().is_none_or(|(u, m, _)| (u - up).abs() > if up < 12.0 { 0.08 } else { 0.25 } || (m - mie).abs() > 0.04) { self.model = Some((up, mie, air::sky(up, mie))); self.aloft = vec![None; air::LEVELS.len()]; self.stamp += 1 }
+        let km = (eye / 1000.0).max(0.0);
+        if self.high.is_nan() || air::sky_moved(self.high, km) { self.high = km; self.stamp += 1 }
         // (as is its greyness)
         if !((self.shut - w.grey).abs() < 0.012) { self.shut = w.grey; self.stamp += 1 }
-        let l = daylight(&self.model.as_ref().unwrap().2, up, w.grey, hex(w.tint));
+        let ground = &self.model.as_ref().unwrap().2;
+        let seen = air::aloft(self.high, ground, up, mie, &mut self.aloft);
+        let l = daylight(ground, &seen, up, w.grey, hex(w.tint));
         // (the table's own small changes with the sun's height are not worth sending every time)
         if self.table.0 != self.stamp as f64 { self.table = (self.stamp as f64, Arc::new(l.table)) }
         // the light changes fastest right at the horizon
@@ -193,9 +198,9 @@ impl Sun {
             lamp: v4(lamp, night), sun: v4(by(sun, 1.0 / PI), 0.0), sky: v4(over, 0.0), side: v4(by(add(over, under), 0.5), 0.0), ground: v4(under, 0.0),
             zenith: v4(mix(zenith, l.zenith, day), k.sun_glow * open), horizon: v4(mix(horizon, l.away, day), low * open), toward: v4(mix(horizon, l.toward, day), 0.0),
             glow: v4(by(l.sun, day / PI), 0.0), sun_dir: v4(dir, day), disc: v4(disc, 1.0), moon: v4(moon, phase),
-            haze: [(s.fog * w.fog * 2.2 * k.haze) as f32, k.haze_high as f32, floor as f32, 0.0],
+            haze: [(s.fog * w.fog * 2.2 * k.haze) as f32, k.haze_high as f32, floor as f32, air::dip_at(self.high) as f32],
             film: v4(balance, k.exposure * self.iris), grade: [(k.low_sun * low * open) as f32, (1.0 + (k.contrast - 1.0) * (1.0 - 0.7 * night)) as f32, k.saturation as f32, k.sky_blue as f32],
-            tone: [(k.local_light * day) as f32, k.local_detail as f32, 0.0, 0.0], tint: v4(tint, crate::trees::lying(s.day)),
+            tone: [(k.local_light * day) as f32, k.local_detail as f32, air::air_above_km(self.high) as f32, air::stars_by_day(self.high) as f32], tint: v4(tint, crate::trees::lying(s.day)),
             blade: v4(grade(foot), dry), tip: v4(grade(tip), dead), sward: v4(mean, 1.35 + 0.24 / lamp[1].max(0.16)), rule: [0.0756, (tall * 1.05 * 1.3 * 1.5) as f32, 1.0, 0.7], crops: crate::trees::small::closed(s.day), ..Default::default()
         };
         Sky { light, table: self.table.1.clone(), stamp: self.stamp, night: None }
@@ -232,7 +237,7 @@ mod tests {
     #[test]
     fn a_town_lights_its_night_and_a_cloud_more() {
         let night = 1_782_061_200_000.0 + 43_200_000.0;
-        let lum = |town, grey, hours: f64| { let mut s = Sun { town, weather: Weather { grey, ..Default::default() }, ..Default::default() }; let l = s.sky(night + hours * 3_600_000.0, [-76.7, 39.0], [1.0, 0.0, 0.0], 0.0, None).light; [l.sky, l.horizon].map(|c| luminance([0, 1, 2].map(|i| f64::from(c[i])))) };
+        let lum = |town, grey, hours: f64| { let mut s = Sun { town, weather: Weather { grey, ..Default::default() }, ..Default::default() }; let l = s.sky(night + hours * 3_600_000.0, [-76.7, 39.0], [1.0, 0.0, 0.0], 0.0, 0.0, None).light; [l.sky, l.horizon].map(|c| luminance([0, 1, 2].map(|i| f64::from(c[i])))) };
         let (wood, town, shut) = (lum(0.0, 0.0, 0.0), lum(9.0, 0.0, 0.0), lum(9.0, 1.0, 0.0));
         assert!((0..2).all(|i| town[i] > 1.3 * wood[i] && shut[i] > 1.5 * town[i]) && town[0] < 4.0 * wood[0], "{wood:?} {town:?} {shut:?}");
         assert_eq!(lum(0.0, 0.0, 12.0), lum(9.0, 0.0, 12.0));
@@ -242,7 +247,7 @@ mod tests {
         assert_eq!(piedmont_tune::faults(&mut Film::default()), Vec::<String>::new());
         // a game's numbers and these begin alike
         assert_eq!(Film::of(&Numbers::default()), Film::default());
-        let of = |f: &Film| { let mut s = Sun { film: *f, town: 3.0, ..Sun::default() }; [1_782_061_200_000.0, 1_782_061_200_000.0 + 45_000_000.0, /* a low sun */ 1_782_061_200_000.0 + 25_000_000.0, /* the moon is full */ 1_782_061_200_000.0 + 8.5 * 86_400_000.0].map(|ms| format!("{:?}", s.sky(ms, [-76.7, 39.0], [1.0, 0.0, 0.0], 0.0, None).light)).concat() };
+        let of = |f: &Film| { let mut s = Sun { film: *f, town: 3.0, ..Sun::default() }; [1_782_061_200_000.0, 1_782_061_200_000.0 + 45_000_000.0, /* a low sun */ 1_782_061_200_000.0 + 25_000_000.0, /* the moon is full */ 1_782_061_200_000.0 + 8.5 * 86_400_000.0].map(|ms| format!("{:?}", s.sky(ms, [-76.7, 39.0], [1.0, 0.0, 0.0], 0.0, 0.0, None).light)).concat() };
         assert_eq!(piedmont_tune::idle(&Film::default(), of), Vec::<&str>::new());
     }
     #[test]
@@ -250,7 +255,7 @@ mod tests {
         // 21 June 2026 over Maryland, local noon and midnight
         let noon = 1_782_061_200_000.0;
         let (mut s, look) = (Sun::default(), [1.0, 0.0, 0.0]);
-        let (d, n) = (s.sky(noon, [-76.7, 39.0], look, 0.0, None).light, s.sky(noon + 43_200_000.0, [-76.7, 39.0], look, 0.0, None).light);
+        let (d, n) = (s.sky(noon, [-76.7, 39.0], look, 0.0, 0.0, None).light, s.sky(noon + 43_200_000.0, [-76.7, 39.0], look, 0.0, 0.0, None).light);
         assert!(d.sun_dir[1] > 0.9 && d.sun[1] > 0.5 && d.lamp[3] == 0.0, "{d:?}");
         assert!(n.sun_dir[1] < 0.0 && n.sun[1] < 0.05 && n.lamp[3] == 1.0 && n.sky[2] > 0.0, "{n:?}");
     }

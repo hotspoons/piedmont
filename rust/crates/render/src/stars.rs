@@ -1,5 +1,5 @@
 //! What stands in the night's sky behind the clouds: the real stars and the Milky Way (shaders/stars.wgsl). Light is only
-//! added, where nothing solid was drawn, in the pass that draws the sky; by day nothing is.
+//! added, where nothing solid was drawn, in the pass that draws the sky; by day nothing is, unless the eye is high enough that they show.
 use crate::{data::{bytes, Band, Level, Night, Star}, kit::{entry, levels, picture, How, Kit}, Gpu};
 use wgpu::{util::DeviceExt, ShaderStages};
 

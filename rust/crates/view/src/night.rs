@@ -32,9 +32,9 @@ pub async fn band() -> Band {
 }
 const STRIPS: usize = 6;
 
-/// what there is of it over the eye, `up` metres over the ground, when the sky is so grey; none by day
+/// what there is of it over the eye, `up` metres over the ground, when the sky is so grey; none by day, unless the eye is high enough that the stars show anyway
 pub fn over(w: &World, up: f64, grey: f64, day: f32) -> Option<Night> {
-    if day >= 1.0 { return None }
+    if day >= 1.0 && crate::light::air::stars_by_day(up / 1000.0) <= 0.0 { return None }
     let place = w.site.as_ref().map_or([-76.7, 39.0], |s| s.place);
     let (air, k) = (air_above(up), w.numbers());
     let seen = w.site.as_ref().and_then(|s| s.night).unwrap_or_default().seen(w.date, air);

@@ -2,7 +2,9 @@
 // The computed sky, by day, out of its small table (visuals/sky.ts).
 fn table(d: vec3f) -> vec3f {
   let round = acos(clamp(dot(normalize(d.xz + vec2f(1e-6, 0)), normalize(frame.sun_dir.xz + vec2f(1e-6, 0))), -1.0, 1.0));
-  let uv = vec2f(round / PI, sqrt(clamp(asin(clamp(d.y, -1.0, 1.0)) / (0.5 * PI), 0.0, 1.0)));
+  // from high up the horizon has sunk, and row 0 of the table is that horizon (`haze.w`)
+  let el = max(asin(clamp(d.y, -1.0, 1.0)) + frame.haze.w, 0.0);
+  let uv = vec2f(round / PI, sqrt(clamp(el / (0.5 * PI + frame.haze.w), 0.0, 1.0)));
   return textureSampleLevel(sky_table, held, (uv * vec2f(47, 31) + 0.5) / vec2f(48, 32), 0.0).rgb;
 }
 @group(0) @binding(13) var cloud_around: texture_2d<f32>;
@@ -15,5 +17,8 @@ fn mirrored(d: vec3f) -> vec3f {
 /// the sky without the sun, the moon and the stars
 fn dome(d: vec3f) -> vec3f {
   let day = frame.sun_dir.w;
-  return table(d) * day + mix(frame.horizon.rgb, frame.zenith.rgb, pow(clamp(d.y, 0.0, 1.0), 0.45)) * (1.0 - day);
+  var c = table(d) * day + mix(frame.horizon.rgb, frame.zenith.rgb, pow(clamp(d.y, 0.0, 1.0), 0.45)) * (1.0 - day);
+  // from high up less air is left overhead (`tone.z`); 0 means the light was not told, and the ground's sky stands
+  let air = select(1.0, frame.tone.z, frame.tone.z > 0.0);
+  return c * mix(1.0, air, smoothstep(-frame.haze.w, 0.35, d.y));
 }

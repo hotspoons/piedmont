@@ -17,12 +17,13 @@ struct Frame {
   sun_dir: vec4f, disc: vec4f,
   /// where the moon is; w: how much of it is lit
   moon: vec4f,
-  /// how thick the haze is to a metre, how high it lies, and over which ground
+  /// how thick the haze is to a metre, how high it lies, over which ground, and how far the horizon has sunk from up there
   haze: vec4f,
   /// the colour the camera takes out of the light; w: how far it is open
   film: vec4f,
   /// how much of an evening's grade; contrast; colour; more of it for blue
   grade: vec4f,
+  /// local light and detail; then the share of the air still over the eye, and how much of the night shows by day
   tone: vec4f,
   /// what the season does to the ground; w: how full of fallen leaves the floor of a wood is, from high summer's 0 to winter's 1 (`lying` of view/src/trees/mod.rs)
   tint: vec4f,

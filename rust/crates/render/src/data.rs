@@ -180,7 +180,7 @@ pub struct Light {
 }
 /// the light, and the sky as `SKY` colours: round from the sun, and up; `stamp` is another when the table is
 #[derive(Clone, Debug)]
-pub struct Sky { pub light: Light, pub table: Arc<Vec<f32>>, pub stamp: u64, /** none by day */ pub night: Option<Night> }
+pub struct Sky { pub light: Light, pub table: Arc<Vec<f32>>, pub stamp: u64, /** none by day, unless the eye is high enough that the stars show */ pub night: Option<Night> }
 /// A star: which way among the others (x to where the sun stands when spring begins, z to the pole), its magnitude, its colour and a number of its own
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

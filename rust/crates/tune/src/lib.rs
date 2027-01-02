@@ -8,8 +8,9 @@
 pub struct Row { pub key: &'static str, pub name: &'static str, pub unit: &'static str, pub range: [f64; 3], pub base: f64, pub help: &'static str, pub scene: &'static str }
 impl Row {
     /// the nearest to `v` that it can be; none for what is no number
-    pub fn fit(&self, v: f64) -> Option<f64> {
-        let [least, most, step] = self.range;
+    pub fn fit(&self, v: f64) -> Option<f64> { self.fit_in(self.range, v) }
+    /// the same, in a range that is this map's and not the row's own
+    pub fn fit_in(&self, [least, most, step]: [f64; 3], v: f64) -> Option<f64> {
         // (cut to what is written: 0.65 and not 0.6500000000000001)
         v.is_finite().then(|| { let v = (least + ((v.clamp(least, most) - least) / step).round() * step).min(most); (v * 1e6).round() / 1e6 })
     }
@@ -26,6 +27,8 @@ pub trait Tuned {
     fn set(&mut self, key: &str, v: f64);
     /// what it comes with, where that is another for each: a car's own handling
     fn base(&self, row: &Row) -> f64 { row.base }
+    /// the least, the most and the step, where those are this map's: a water level runs from the lowest ground here to the highest
+    fn span(&self, row: &Row) -> [f64; 3] { row.range }
     /// sets of values that have a name, each a value for every one of `rows`, in their order
     fn presets(&self) -> &'static [(&'static str, &'static [f64])] { &[] }
     /// lines that are only read: what it does just now
@@ -69,14 +72,14 @@ pub fn faults(t: &mut dyn Tuned) -> Vec<String> {
     let mut bad = vec![];
     let id = t.id();
     for (i, r) in t.rows().iter().enumerate() {
-        let [least, most, step] = r.range;
+        let [least, most, step] = t.span(r);
         let base = t.base(r);
         if !(least < most && step > 0.0) { bad.push(format!("{id}.{}: a range of {least} to {most} by {step}", r.key)) }
-        if r.fit(base).is_none_or(|v| (v - base).abs() > step * 0.51) || base < least || base > most { bad.push(format!("{id}.{}: it comes with {base}, which it cannot be", r.key)) }
+        if r.fit_in(t.span(r), base).is_none_or(|v| (v - base).abs() > step * 0.51) || base < least || base > most { bad.push(format!("{id}.{}: it comes with {base}, which it cannot be", r.key)) }
         if r.name.is_empty() || r.help.is_empty() { bad.push(format!("{id}.{}: nobody can tell what it does", r.key)) }
         if t.rows()[..i].iter().any(|o| o.key == r.key) { bad.push(format!("{id}.{}: twice", r.key)) }
         let Some(was) = t.get(r.key) else { bad.push(format!("{id}.{}: it cannot be read", r.key)); continue };
-        let to = r.fit(if (most - was).abs() > (was - least).abs() { most } else { least }).unwrap_or(least);
+        let to = r.fit_in(t.span(r), if (most - was).abs() > (was - least).abs() { most } else { least }).unwrap_or(least);
         t.set(r.key, to);
         if t.get(r.key).is_none_or(|v| (v - to).abs() > 1e-4 * to.abs().max(1.0)) { bad.push(format!("{id}.{}: set to {to}, it is {:?}", r.key, t.get(r.key))) }
         t.set(r.key, was);
