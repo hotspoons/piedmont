@@ -13,7 +13,6 @@ to be wide: a lot is at least `WIDE_M` across, which takes out every drive and p
 
 from __future__ import annotations
 
-import json
 import math
 from pathlib import Path
 
@@ -222,13 +221,14 @@ def infer_lots(site_dir: Path, frame, bbox, mapped: list) -> list[dict]:
     from shapely.ops import transform as shp_transform
 
     from . import pool
+    from .export import _osm_features
 
     x0, y0 = math.floor(bbox[0]), math.floor(bbox[1])
     x1, y1 = math.ceil(bbox[2]), math.ceil(bbox[3])
     shops: list = []
     seeds, ways, off = [], [], [p.buffer(1.5) for p in mapped]
     roofs = []
-    for f in json.loads(gj.read_text())["features"]:
+    for f in _osm_features(site_dir):
         p, t = f["properties"], f["geometry"]["type"]
         hw = p.get("highway")
         want = p.get("building") or hw or p.get("amenity") or p.get("leisure") or p.get("landuse") or p.get("natural") or p.get("water") or p.get("shop") or p.get("railway") or p.get("aeroway") or p.get("sport") or p.get("man_made") == "bridge"
@@ -281,11 +281,17 @@ def infer_lots(site_dir: Path, frame, bbox, mapped: list) -> list[dict]:
     else:
         cores = [(x, max(y - BLOCK_M, y0), min(x + BLOCK_M, x1), y) for y in range(y1, y0, -BLOCK_M) for x in range(x0, x1, BLOCK_M)]
     trees = {k: STRtree(v) for k, v in layers.items()}
-    chunks = []
-    for core in cores:
+
+    def chunk(core):
         seen = (max(x0, core[0] - MARGIN_M), max(y0, core[1] - MARGIN_M), min(x1, core[2] + MARGIN_M), min(y1, core[3] + MARGIN_M))
-        chunks.append((str(site_dir), photo.name, seen, core, {k: [to_wkb(v[i]) for i in sorted(trees[k].query(box(*seen)))] for k, v in layers.items()}))
-    return [lot for got in pool.map_chunks(_lots_in, chunks, "lots") for lot in got]
+        return (str(site_dir), photo.name, seen, core, {k: [to_wkb(v[i]) for i in sorted(trees[k].query(box(*seen)))] for k, v in layers.items()})
+
+    # One block's WKB at a time when the pool is one worker: a world of many blocks used to keep
+    # every block's geometries in the parent, and parking on an 18 km square was killed for it.
+    jobs = pool.default_jobs(len(cores))
+    if jobs <= 1:
+        return [lot for core in cores for lot in _lots_in(chunk(core))]
+    return [lot for got in pool.map_chunks(_lots_in, [chunk(core) for core in cores], "lots") for lot in got]
 
 
 def _lots_in(chunk) -> list[dict]:
